@@ -5,8 +5,9 @@ import { ChevronDown } from "lucide-react";
 import type {
   FeedAttemptsResponse,
   FeedDetailResponse,
+  RemoveSubscriptionResponse,
 } from "../../shared/dashboard-api";
-import { ApiError, apiPost } from "../lib/api";
+import { ApiError, apiDelete, apiPost } from "../lib/api";
 import { cn } from "../lib/utils";
 import {
   CheckHistory,
@@ -258,6 +259,33 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
     }
   }
 
+  /** Removes this Subscription after an explicit destructive-action confirmation. */
+  async function removeSubscription() {
+    const confirmed = window.confirm(
+      `Remove this subscription?\n\n${detail.title ?? detail.feedUrl}\n\nConnected readers receive the change on their next subscription sync.`,
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+    setNotice(null);
+
+    try {
+      await apiDelete<RemoveSubscriptionResponse>(
+        `/app/api/feeds/${detail.feedId}`,
+      );
+      await router.navigate({ to: "/feeds" });
+      await router.invalidate();
+    } catch (err) {
+      setNotice(
+        `Removal failed${err instanceof ApiError ? ` (${err.status})` : ""}.`,
+      );
+    } finally {
+      setBusy(false);
+      actionRef.current?.focus();
+    }
+  }
+
   function setOpen(id: string, open: boolean) {
     setOpenIds((prev) => {
       const next = new Set(prev);
@@ -327,6 +355,13 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
                 Deactivate feed
               </DropdownMenuItem>
             )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              onSelect={() => void removeSubscription()}
+            >
+              Remove subscription
+            </DropdownMenuItem>
             {detail.htmlUrl && (
               <>
                 <DropdownMenuSeparator />

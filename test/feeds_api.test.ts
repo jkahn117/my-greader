@@ -9,11 +9,15 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runFeedPollingWorkflow } from "../src/workflows/feed_polling";
 import worker from "../src/index";
+import { sha256 } from "../src/lib/crypto";
 import { getDb } from "../src/lib/db";
 import {
+  apiTokens,
   cycleRuns,
   feedPollAttempts,
   feeds,
+  items,
+  itemState,
   subscriptions,
   users,
   type FeedAttemptOutcome,
@@ -123,8 +127,11 @@ async function seedFeedAndSub(opts: {
 }
 
 beforeEach(async () => {
+  await env.DB.exec("DELETE FROM item_state");
+  await env.DB.exec("DELETE FROM items");
   await env.DB.exec("DELETE FROM feed_poll_attempts");
   await env.DB.exec("DELETE FROM cycle_runs");
+  await env.DB.exec("DELETE FROM api_tokens");
   await env.DB.exec("DELETE FROM subscriptions");
   await env.DB.exec("DELETE FROM feeds");
   await env.DB.exec("DELETE FROM users");
@@ -334,14 +341,89 @@ describe("feed detail + deactivation", () => {
       title: "Theirs",
     });
 
-    for (const method of ["GET", "POST"]) {
-      const res = await fetchApi(
-        `/app/api/feeds/${theirs}${method === "POST" ? "/deactivate" : ""}`,
-        { method },
-      );
+    const requests = [
+      { method: "GET", path: `/app/api/feeds/${theirs}` },
+      { method: "POST", path: `/app/api/feeds/${theirs}/deactivate` },
+      { method: "DELETE", path: `/app/api/feeds/${theirs}` },
+    ];
 
-      expect(res.status, `${method}`).toBe(404);
+    for (const request of requests) {
+      const res = await fetchApi(request.path, { method: request.method });
+
+      expect(res.status, request.method).toBe(404);
     }
+
+    expect(await getDb(env.DB).select().from(subscriptions).all()).toHaveLength(
+      1,
+    );
+  });
+
+  it("removes an owned Subscription from the dashboard and reader API", async () => {
+    const feedId = await seedFeedAndSub({
+      feedUrl: "https://stale.example.com/feed",
+      title: "Stale",
+    });
+
+    const rawToken = "dashboard-remove-token";
+    const db = getDb(env.DB);
+
+    await seedUser("other-user", "other@localhost");
+    await db.insert(subscriptions).values({
+      id: "other-subscription",
+      userId: "other-user",
+      feedId,
+    });
+    await db.insert(items).values({
+      id: "retained-item",
+      feedId,
+      title: "Retained Item",
+    });
+    await db.insert(itemState).values({
+      itemId: "retained-item",
+      userId: "dev-user-id",
+      isStarred: 1,
+    });
+
+    await getDb(env.DB)
+      .insert(apiTokens)
+      .values({
+        id: "dashboard-remove-token-id",
+        userId: "dev-user-id",
+        name: "Current",
+        tokenHash: await sha256(rawToken),
+        createdAt: Date.now(),
+      });
+
+    const removed = await fetchApi(`/app/api/feeds/${feedId}`, {
+      method: "DELETE",
+    });
+
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ removed: true });
+
+    const readerList = await fetchApi("/reader/api/0/subscription/list", {
+      headers: { Authorization: `GoogleLogin auth=${rawToken}` },
+    });
+
+    expect(readerList.status).toBe(200);
+    expect(await readerList.json()).toEqual({ subscriptions: [] });
+
+    const dashboardList = await fetchApi("/app/api/feeds");
+
+    expect((await responseJson<FeedsResponse>(dashboardList)).feeds).toEqual(
+      [],
+    );
+    expect((await fetchApi(`/app/api/feeds/${feedId}`)).status).toBe(404);
+    expect(await db.select().from(subscriptions).all()).toMatchObject([
+      { userId: "other-user", feedId },
+    ]);
+    expect(await db.select().from(feeds).all()).toMatchObject([{ id: feedId }]);
+    expect(await db.select().from(items).all()).toMatchObject([
+      { id: "retained-item", feedId },
+    ]);
+    expect(await db.select().from(itemState).all()).toMatchObject([
+      { itemId: "retained-item", userId: "dev-user-id", isStarred: 1 },
+    ]);
   });
 
   it("reports each deactivation reason plus legacy-uncertain", async () => {

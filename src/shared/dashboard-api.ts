@@ -159,6 +159,11 @@ export interface FeedDetailResponse extends FeedListItem {
   backloadComplete: boolean;
 }
 
+/** DELETE /app/api/feeds/:feedId — confirms the Subscription was removed. */
+export interface RemoveSubscriptionResponse {
+  removed: true;
+}
+
 /** Terminal outcome of one recorded feed check; `in_progress` is derived
  *  from a missing status (row written at attempt start). */
 export type AttemptStatus =

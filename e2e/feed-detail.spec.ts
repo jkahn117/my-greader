@@ -40,6 +40,52 @@ test("inspects Feed health and attempt details", async ({ page, context }) => {
   ).toBeVisible();
 });
 
+test("removes a Subscription after confirmation", async ({ page }) => {
+  await page.goto("/app/feeds/e2e-feed-active");
+
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("Remove this subscription?");
+    await dialog.accept();
+  });
+
+  await page.getByRole("button", { name: "Feed actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove subscription" }).click();
+
+  await expect(page).toHaveURL(/\/app\/feeds$/);
+  await expect(page.getByRole("link", { name: "Alpha News" })).toHaveCount(0);
+});
+
+test("cancelling removal keeps the Subscription", async ({ page }) => {
+  await page.goto("/app/feeds/e2e-feed-active");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Feed actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove subscription" }).click();
+  await expect(
+    page.getByRole("button", { name: "Feed actions" }),
+  ).toBeFocused();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Alpha News" })).toBeVisible();
+});
+
+test("failed removal keeps the Feed visible and reports the error", async ({
+  page,
+}) => {
+  await page.route("**/app/api/feeds/e2e-feed-active", (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({ status: 500, json: { error: "removal failed" } })
+      : route.continue(),
+  );
+  await page.goto("/app/feeds/e2e-feed-active");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Feed actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove subscription" }).click();
+  await expect(page.getByRole("status")).toContainText("Removal failed (500).");
+  await expect(
+    page.getByRole("button", { name: "Feed actions" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Alpha News" })).toBeVisible();
+});
+
 test("reactivates and manually deactivates a Feed", async ({ page }) => {
   await page.goto("/app/feeds/e2e-feed-dead");
   await expect(

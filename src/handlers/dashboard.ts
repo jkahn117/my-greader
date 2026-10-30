@@ -35,6 +35,7 @@ import type {
   OverviewResponse,
   ReadingResponse,
   ReadingWindowDays,
+  RemoveSubscriptionResponse,
   SyncResponse,
 } from "../shared/dashboard-api";
 import { READING_WINDOWS } from "../shared/dashboard-api";
@@ -308,6 +309,48 @@ handler.get("/app/api/feeds/:feedId", async (c) => {
     ...row,
     backloadComplete: subscription.initialBackloadCompletedAt !== null,
   };
+
+  return c.json(response);
+});
+
+// ---------------------------------------------------------------------------
+// DELETE /app/api/feeds/:feedId — remove the authenticated User's Subscription.
+// The shared Feed, Items, and other Users' Subscriptions remain intact.
+// ---------------------------------------------------------------------------
+
+const RemoveSubscriptionParams = v.object({
+  feedId: v.pipe(v.string(), v.minLength(1)),
+});
+
+handler.delete("/app/api/feeds/:feedId", async (c) => {
+  const userId = c.get("userId");
+  const parsed = v.safeParse(RemoveSubscriptionParams, c.req.param());
+
+  if (!parsed.success) {
+    return c.json({ error: "invalid feed ID" }, 400);
+  }
+
+  const { feedId } = parsed.output;
+  const logger = createLogger({ path: "/app/api/feeds/:feedId", userId });
+
+  if (!c.env.DB) {
+    return c.json({ error: "database unavailable" }, 503);
+  }
+
+  const lifecycle = createSubscriptionLifecycle(c.env.DB, {
+    publish: () => {},
+  });
+
+  if (!(await lifecycle.get(userId, feedId))) {
+    logger.info("feed removal rejected, not subscribed", { feedId });
+
+    return c.json({ error: "feed not found" }, 404);
+  }
+
+  await lifecycle.unsubscribe(userId, feedId);
+  logger.info("subscription removed", { feedId });
+
+  const response: RemoveSubscriptionResponse = { removed: true };
 
   return c.json(response);
 });
