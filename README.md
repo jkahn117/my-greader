@@ -115,7 +115,7 @@ A weekly cleanup on Mondays at 03:00 UTC removes unstarred Items fetched more th
 
 The deployment configuration requests 100% Worker logs, 5% Worker traces, and request-query redaction. These are separate from domain-level tracing, whose URLs and query strings may still be captured. See [architecture](docs/architecture.md#request-observability) for the privacy boundary.
 
-Follow [the operations runbook](docs/operations.md) for post-deployment privacy checks, ingestion review, and optional Cloudflare monitoring setup. Deploying does not create alarms, notification destinations, dashboards, or Trace Rules. There is no polling-stop watchdog. The runbook distinguishes daily checks from unexecuted, account-dependent setup recipes.
+Follow [the operations runbook](docs/operator/operations.md) for post-deployment privacy checks, ingestion review, and optional Cloudflare monitoring setup. Deploying does not create alarms, notification destinations, dashboards, or Trace Rules. There is no polling-stop watchdog. The runbook distinguishes daily checks from unexecuted, account-dependent setup recipes.
 
 ## Local development
 
@@ -144,7 +144,7 @@ pnpm test:browser  # Playwright acceptance tests against the local Vite server
 
 Browser tests automatically apply migrations in the isolated `.wrangler/e2e` store and supply local-only authentication overrides. Vitest applies migrations in its own isolated D1 stores. The required CI workflow installs Chromium and runs the browser suite against the built Worker with `PLAYWRIGHT_BUILD=1`. `pnpm dev` runs Vite with the Cloudflare plugin, not a separate frontend service.
 
-Vite+ reads lint and format settings from `vite.config.ts`. Lint combines the Cloudflare preset with the project's existing rules. Wrangler still handles deployment and bindings.
+Vite+ reads lint and format settings from `vite.config.ts`. Lint uses the Cloudflare Oxlint preset. Wrangler still handles deployment and bindings.
 
 Other commands: `pnpm cf-typegen` regenerates Wrangler binding types, `pnpm studio` opens Drizzle Studio for local D1, and `pnpm format` formats TypeScript files.
 
@@ -152,20 +152,16 @@ Other commands: `pnpm cf-typegen` regenerates Wrangler binding types, `pnpm stud
 
 ### Operate the application
 
-- [Operations](docs/operations.md): daily and post-deployment checks, followed by optional Cloudflare alarm and dashboard setup.
-- [Troubleshooting](docs/troubleshooting.md): investigate a failing or unexpectedly quiet Feed.
+- [Operations](docs/operator/operations.md): daily and post-deployment checks, followed by optional Cloudflare alarm and dashboard setup.
+- [Troubleshooting](docs/operator/troubleshooting.md): investigate a failing or unexpectedly quiet Feed.
 
-### Change the application
+### Maintain the application
 
-These references serve developers and coding agents; they are not prerequisites for using the app.
+These references describe the implementation and its contracts.
 
 - [Architecture](docs/architecture.md): implemented module boundaries, data flow, persistence, and observability.
 - [Authentication](docs/auth-flow.md): Access JWT verification and API Token security contracts.
 - [Google Reader API](docs/reference/greader-api.md): reader protocol behavior and client compatibility.
 - [Domain vocabulary](CONTEXT.md): names and meanings used in code and specs.
 - [Decisions](docs/decisions.md): short, dated choices and their reasons.
-- [Agent instructions](AGENTS.md): task-specific reading and repository working rules.
-
-### Consult deferred research
-
-The [native SQL investigation](docs/native-sql-investigation.md) records a migration no-go, and [Current reading signals](docs/design/current-reading-signals.md) records a deferred experiment. Read these only when revisiting those questions.
+See [GitHub Issues](https://github.com/jkahn117/my-greader/issues) for feature specs and open investigations. [AGENTS.md](AGENTS.md) is the entry point for agent-only guidance.

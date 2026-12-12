@@ -22,7 +22,7 @@ A successful check without new Items is not a failure. Next eligibility is not a
 | `failed`, `parserStatus: failure`, `errorClass: parse` | Both parsing paths failed. The response may be malformed XML or something else, such as an HTML error page. |
 | `skipped` or unfinished work | Not a successful HTTP check or a failed Feed. Inspect ownership and lifecycle evidence before treating it as either. |
 
-The parser uses Feedsmith after strict XML validation, with a lenient linkedom fallback in the polling path. See [the parser](../src/lib/feed-parser.ts) and [polling policy](../src/feed/poll.ts) when debugging implementation behavior.
+The parser uses Feedsmith after strict XML validation, with a lenient linkedom fallback in the polling path. See [the parser](../../src/lib/feed-parser.ts) and [polling policy](../../src/feed/poll.ts) when debugging implementation behavior.
 
 ## Understand Deactivation and Backoff
 
@@ -40,6 +40,6 @@ Terminal logs use `eventName: "feed_attempt_completed"` and include `cycleRunId`
 
 Filter by the stable event name and copied attempt ID using the actual fields exposed in the account's Logs browser. The [operations schema-discovery steps](operations.md#discover-the-log-schema-before-copying-sql) explain why SQL field paths must be checked rather than guessed. Shared polling logs omit User identity, Feed URLs, and Feed titles.
 
-Logging is best effort: a D1 commit can succeed without a corresponding log. Feed attempt history is retained for 90 days; expired or legacy history is unknown rather than success. Items are attributed to their first ingestion attempt, never inferred from timestamps, and Item retention can remove content from an otherwise retained attempt. See [architecture](architecture.md#request-and-polling-flow) for persistence and retention details.
+Logging is best effort: a D1 commit can succeed without a corresponding log. Feed attempt history is retained for 90 days; expired or legacy history is unknown rather than success. Items are attributed to their first ingestion attempt, never inferred from timestamps, and Item retention can remove content from an otherwise retained attempt. See [architecture](../architecture.md#request-and-polling-flow) for persistence and retention details.
 
-For connection or authentication failures rather than Feed polling, check [README's reader setup](../README.md#4-connect-an-rss-reader). Developers investigating those paths can use the [authentication](auth-flow.md) and [GReader API](reference/greader-api.md) references.
+For connection or authentication failures rather than Feed polling, check [README's reader setup](../../README.md#4-connect-an-rss-reader). Developers investigating those paths can use the [authentication](../auth-flow.md) and [GReader API](../reference/greader-api.md) references.

@@ -19,6 +19,9 @@ A personal RSS aggregator on Cloudflare Workers exposing a Google Reader-compati
 - Reader endpoints or client behavior: read [GReader API](docs/reference/greader-api.md).
 - Design decisions: read the relevant [decision entries](docs/decisions.md) before changing an area or revisiting a choice. Record short, dated entries in `docs/decisions.md` rather than separate ADR files.
 - Deployment: read [README.md](README.md) before changing configuration or deployment procedures.
-- GitHub issues and specs: read [issue tracker guidance](docs/agents/issue-tracker.md) before fetching, publishing, or triaging work.
 
-Current runtime facts belong in architecture, decision rationale in the decision record, and operator procedures in README and its runbooks. Consult deferred research only for its named question.
+Current runtime facts belong in architecture, rationale in the decision record, and operator procedures in README and `docs/operator/`. Agent-only conventions belong in `docs/agents/`. Keep proposals and investigations in the issue tracker.
+
+## Tickets
+
+Use GitHub Issues in `jkahn117/my-greader` via `gh`. Use the `tickets` skill for specs, labels, and dependencies. Pull requests are not intake.

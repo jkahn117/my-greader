@@ -24,12 +24,12 @@ The remaining sections are setup reference, not routine reading. The recipes hav
 
 ### Verify access first
 
-1. Confirm that the deployed release includes terminal Feed-attempt telemetry and the [request privacy and sampling configuration](../README.md#verify-request-observability).
+1. Confirm that the deployed release includes terminal Feed-attempt telemetry and the [request privacy and sampling configuration](../../README.md#verify-request-observability).
 2. Confirm that your Cloudflare account exposes the required observability features and that your role can read the Worker logs and manage the chosen alerts, dashboards, and domain tracing. Record any unavailable feature or permission instead of treating a documentation recipe as proof of account support.
 3. Verify that `my-greader` is the deployed Worker name. Replace that name in queries if you configured another name.
 4. Inspect a recent terminal log in Workers Observability. Confirm that the fields below are queryable before enabling an alert.
 
-The [terminal-event adapter](../src/lib/polling-telemetry.ts) emits `eventName: "feed_attempt_completed"`, `cycleRunId`, `attemptId`, `feedId`, `outcome`, `errorClass`, `httpStatus`, `parserStatus`, and `newItems`. Outcomes are `new_items`, `unchanged`, `not_modified`, `rate_limited`, `failed`, and `skipped`. Parser statuses are `success`, `fallback`, `failure`, and `not_attempted`. Inapplicable HTTP status and error class are JSON nulls. Do not infer a parser failure from a missing HTTP status or count every error-level log as a distinct failed attempt.
+The [terminal-event adapter](../../src/lib/polling-telemetry.ts) emits `eventName: "feed_attempt_completed"`, `cycleRunId`, `attemptId`, `feedId`, `outcome`, `errorClass`, `httpStatus`, `parserStatus`, and `newItems`. Outcomes are `new_items`, `unchanged`, `not_modified`, `rate_limited`, `failed`, and `skipped`. Parser statuses are `success`, `fallback`, `failure`, and `not_attempted`. Inapplicable HTTP status and error class are JSON nulls. Do not infer a parser failure from a missing HTTP status or count every error-level log as a distinct failed attempt.
 
 Use `feedId` to find the durable evidence in application Feed detail. Shared polling events omit User identity, Feed URLs, and Feed titles. Logs are best effort and can be lost after a D1 commit. No alert or chart replaces D1-backed Overview, Feed detail, or Reading. Inbound domain analytics describe requests to this service, not outbound Feed polling.
 
@@ -76,7 +76,7 @@ WHERE accountTag = '<ACCOUNT_TAG>'
   AND attributes['message'] = 'feed polling workflow failed'
 ```
 
-Set `value >= 1` over ten minutes and route it as an urgent infrastructure investigation. This message comes from the [Workflow's outer catch](../src/workflows/feed_polling.ts), after an error escapes its steps. Earlier `get-due-feeds step failed`, `fetch-batch-N step failed`, and `record-cycle step failed` logs can be retried and are not equivalent to a final Workflow failure.
+Set `value >= 1` over ten minutes and route it as an urgent infrastructure investigation. This message comes from the [Workflow's outer catch](../../src/workflows/feed_polling.ts), after an error escapes its steps. Earlier `get-due-feeds step failed`, `fetch-batch-N step failed`, and `record-cycle step failed` logs can be retried and are not equivalent to a final Workflow failure.
 
 Use the log's `cycleRunId` to correlate the Cycle Run and its Feed attempts with D1-backed application evidence. This is also the available log signal for a Cycle Run infrastructure error, not a separate guaranteed durable error event. The optional Analytics Engine `cycle_error` metric is not a Workers Logs event name. Do not configure a duplicate monitor by inventing `cycle_run_error`, and do not infer overall Workflow failure from a failed individual Feed.
 
