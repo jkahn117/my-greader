@@ -126,20 +126,25 @@ pnpm wrangler d1 migrations apply rss-reader --local
 pnpm dev
 ```
 
+Use Node.js 24.11 or newer on the Node 24 LTS line, as CI does. The pnpm scripts use the project's Vite+ install. You don't need a global `vp`.
+
 `pnpm dev` supplies `DEV_MODE=true` through a serve-only Vite override to bypass Access JWT verification locally. Production builds do not include this override. Never set `DEV_MODE` in production. Run `pnpm dev:css` in a separate terminal for CSS watch mode.
 
 ## Checks and useful commands
 
 ```bash
-pnpm lint       # lint source and tests
-pnpm test       # run both test modes
-pnpm typecheck  # TypeScript checks
-pnpm build      # CSS + React client + Worker production build
-pnpm check      # all of the above
-pnpm test:browser # Playwright acceptance tests against the local Vite server
+pnpm lint          # lint source and tests
+pnpm test          # run both test modes
+pnpm typecheck     # TypeScript checks
+pnpm build         # CSS + React client + Worker production build
+pnpm check         # lint, test, typecheck, and build
+pnpm format:check  # check formatting without writing files
+pnpm test:browser  # Playwright acceptance tests against the local Vite server
 ```
 
 Browser tests automatically apply migrations in the isolated `.wrangler/e2e` store and supply local-only authentication overrides. Vitest applies migrations in its own isolated D1 stores. The required CI workflow installs Chromium and runs the browser suite against the built Worker with `PLAYWRIGHT_BUILD=1`. `pnpm dev` runs Vite with the Cloudflare plugin, not a separate frontend service.
+
+Vite+ reads lint and format settings from `vite.config.ts`. Lint combines the Cloudflare preset with the project's existing rules. Wrangler still handles deployment and bindings.
 
 Other commands: `pnpm cf-typegen` regenerates Wrangler binding types, `pnpm studio` opens Drizzle Studio for local D1, and `pnpm format` formats TypeScript files.
 

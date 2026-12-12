@@ -6,7 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
 const serverCommand =
   process.env.PLAYWRIGHT_BUILD === "1"
     ? "pnpm build && pnpm exec wrangler dev --config dist/my_greader/wrangler.json --local --port 5176 --local-upstream localhost:5176 --persist-to .wrangler/e2e --var DEV_MODE:true --var ANALYTICS_ENABLED:false"
-    : "pnpm build:css && pnpm exec vite --mode e2e --port 5176 --strictPort";
+    : "pnpm build:css && pnpm exec vp dev --mode e2e --port 5176 --strictPort";
 
 export default defineConfig({
   testDir: "./e2e",

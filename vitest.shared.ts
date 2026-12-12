@@ -1,13 +1,7 @@
 import path from "node:path";
 import { mkdir, readFile } from "node:fs/promises";
-import {
-  flattenDiagnosticMessageText,
-  parseConfigFileTextToJson,
-} from "typescript";
-import {
-  cloudflareTest,
-  readD1Migrations,
-} from "@cloudflare/vitest-plugin";
+import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 
 interface TestConfigOptions {
   developmentAuth: boolean;
@@ -18,16 +12,23 @@ export async function createWorkersTestConfig({
   developmentAuth,
 }: TestConfigOptions) {
   // Wrangler validates the configured asset directory before Miniflare starts.
-  await mkdir(path.join(__dirname, "dist/client"), { recursive: true });
-  const migrations = await readD1Migrations(path.join(__dirname, "drizzle"));
-  // Parse JSONC on the host, keeping filesystem access outside the Worker tests.
-  const configPath = path.join(__dirname, "wrangler.jsonc");
-  const { config, error } = parseConfigFileTextToJson(
-    configPath,
-    await readFile(configPath, "utf8"),
+  await mkdir(path.join(import.meta.dirname, "dist/client"), {
+    recursive: true,
+  });
+  const migrations = await readD1Migrations(
+    path.join(import.meta.dirname, "drizzle"),
   );
+  // Parse JSONC on the host, keeping filesystem access outside the Worker tests.
+  const configPath = path.join(import.meta.dirname, "wrangler.jsonc");
+  const errors: ParseError[] = [];
+  const config: unknown = parse(await readFile(configPath, "utf8"), errors, {
+    allowTrailingComma: true,
+  });
+  const [error] = errors;
   if (error) {
-    throw new Error(flattenDiagnosticMessageText(error.messageText, "\n"));
+    throw new Error(
+      `${configPath}:${error.offset}: ${printParseErrorCode(error.error)}`,
+    );
   }
 
   return {
