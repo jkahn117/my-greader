@@ -127,7 +127,9 @@ async function seedState(
     .values({
       itemId,
       userId: state.userId ?? USER,
-      isRead: state.isRead ?? (state.readAt != null ? 1 : 0),
+      isRead:
+        state.isRead ??
+        (state.readAt !== null && state.readAt !== undefined ? 1 : 0),
       isStarred: state.isStarred ?? 0,
       readAt: state.readAt ?? null,
     });

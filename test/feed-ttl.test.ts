@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cycleRuns, feeds } from "../src/db/schema";
-import { createFeedPoller, type FeedToCheck } from "../src/feed/poll";
+import { createFeedPoller } from "../src/feed/poll";
+import type { FeedToCheck } from "../src/feed/poll";
 import { getDb } from "../src/lib/db";
 
 const POLLED_AT = Date.UTC(2024, 5, 1, 12);
@@ -19,7 +20,9 @@ async function loadFeed(feedId: string): Promise<FeedToCheck> {
     .where(eq(feeds.id, feedId))
     .get();
 
-  if (!feed) throw new Error(`Feed ${feedId} was not created`);
+  if (!feed) {
+    throw new Error(`Feed ${feedId} was not created`);
+  }
 
   return feed;
 }

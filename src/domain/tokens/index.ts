@@ -38,8 +38,8 @@ export interface ApiTokenLifecycle {
   findActive(rawToken: string): Promise<ActiveApiToken | null>;
   recordUsage(token: ActiveApiToken): Promise<void>;
   revoke(userId: string, tokenId: string): Promise<boolean>;
-  listActive(userId: string): Promise<ApiTokenSummary[]>;
-  listAll(userId: string): Promise<ApiTokenSummary[]>;
+  listActive(userId: string): Promise<Array<ApiTokenSummary>>;
+  listAll(userId: string): Promise<Array<ApiTokenSummary>>;
   purgeRevoked(): Promise<number>;
 }
 
@@ -140,7 +140,7 @@ export function createApiTokenLifecycle(
   }
 
   /** Lists active tokens newest first for the management UI. */
-  async function listActive(userId: string): Promise<ApiTokenSummary[]> {
+  async function listActive(userId: string): Promise<Array<ApiTokenSummary>> {
     return db
       .select({
         id: apiTokens.id,
@@ -155,7 +155,7 @@ export function createApiTokenLifecycle(
   }
 
   /** Lists active and recently revoked tokens for the management UI. */
-  async function listAll(userId: string): Promise<ApiTokenSummary[]> {
+  async function listAll(userId: string): Promise<Array<ApiTokenSummary>> {
     return db
       .select({
         id: apiTokens.id,

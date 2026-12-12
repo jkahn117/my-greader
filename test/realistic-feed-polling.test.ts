@@ -6,14 +6,13 @@ import {
 import worker from "../src/index";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as v from "valibot";
+import { safeParse, string } from "valibot";
 import { cycleRuns, feeds, items, itemState, users } from "../src/db/schema";
-import {
-  createFeedPoller,
-  createFeedHealth,
-  type FeedPollResult,
-  type FeedToCheck,
-  type FeedTransport,
+import { createFeedPoller, createFeedHealth } from "../src/feed/poll";
+import type {
+  FeedPollResult,
+  FeedToCheck,
+  FeedTransport,
 } from "../src/feed/poll";
 import { createSubscriptionLifecycle } from "../src/feed/subscriptions";
 import { deriveItemId } from "../src/lib/crypto";
@@ -34,7 +33,9 @@ async function loadFeed(feedId: string): Promise<FeedToCheck> {
     .where(eq(feeds.id, feedId))
     .get();
 
-  if (!feed) throw new Error(`Feed ${feedId} was not created`);
+  if (!feed) {
+    throw new Error(`Feed ${feedId} was not created`);
+  }
 
   return feed;
 }
@@ -71,7 +72,7 @@ async function pollResponse(
       status: "running",
     });
 
-  const parsedBody = v.safeParse(v.string(), bodyOrTransport);
+  const parsedBody = safeParse(string(), bodyOrTransport);
 
   // SAFETY: Rejecting the string branch of the declared union leaves a FeedTransport.
   const transport = parsedBody.success
@@ -300,7 +301,7 @@ describe("realistic Feed Polling", () => {
     const body = `<rss version="2.0"><channel><title>Large Feed</title>${Array.from(
       { length: 320 },
       (_, index) =>
-        `<item><guid>large-${index}</guid><title>Item ${String(index).padStart(3, "0")}</title><description>${"z".repeat(8_000)}</description></item>`,
+        `<item><guid>large-${index}</guid><title>Item ${String(index).padStart(3, "0")}</title><description>${"z".repeat(8000)}</description></item>`,
     ).join("")}</channel></rss>`;
 
     expect(new TextEncoder().encode(body).length).toBeGreaterThan(2_500_000);
@@ -314,7 +315,7 @@ describe("realistic Feed Polling", () => {
     expect(stored[0]?.title).toBe("Item 000");
     expect(stored[319]?.title).toBe("Item 319");
     expect(
-      stored.every((item) => item.content?.includes("z".repeat(8_000))),
+      stored.every((item) => item.content?.includes("z".repeat(8000))),
     ).toBe(true);
     await expect(pollResponse(feedId, 2, body)).resolves.toMatchObject({
       outcome: "unchanged",
@@ -456,8 +457,9 @@ describe("realistic Feed Polling", () => {
             );
           }
 
-          if (failure === "transport-abort")
+          if (failure === "transport-abort") {
             throw new DOMException("Request aborted", "AbortError");
+          }
 
           return new Response(
             new ReadableStream({
@@ -682,7 +684,7 @@ describe("realistic Feed Polling", () => {
         url: "https://identity.example.test/notes/existing",
         content: "Previously ingested content",
         publishedAt: Date.parse("2024-05-31T12:00:00Z"),
-        fetchedAt: POLLED_AT - 1_000,
+        fetchedAt: POLLED_AT - 1000,
       });
       await db.insert(itemState).values({
         itemId,

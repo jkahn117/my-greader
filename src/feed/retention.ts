@@ -79,7 +79,9 @@ export function createRetentionManager(
       statesDeleted += results[0]?.meta.changes ?? 0;
       itemsDeleted += deletedThisBatch;
 
-      if (deletedThisBatch < ITEM_BATCH_SIZE) break;
+      if (deletedThisBatch < ITEM_BATCH_SIZE) {
+        break;
+      }
     }
 
     const itemsBacklogRemaining = Boolean(
@@ -140,7 +142,9 @@ export function createRetentionManager(
       const deletedThisBatch = results[3]?.meta.changes ?? 0;
       cycleRunsDeleted += deletedThisBatch;
 
-      if (deletedThisBatch < HISTORY_BATCH_SIZE) break;
+      if (deletedThisBatch < HISTORY_BATCH_SIZE) {
+        break;
+      }
     }
 
     const cycleRunsBacklogRemaining = Boolean(

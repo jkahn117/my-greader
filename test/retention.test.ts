@@ -53,22 +53,22 @@ beforeEach(async () => {
 
 describe("createRetentionManager", () => {
   it("drains a weekly backlog within the target across bounded runs", async () => {
-    await seedItems(6_000, "first-", NOW - 31 * DAY_MS);
+    await seedItems(6000, "first-", NOW - 31 * DAY_MS);
     await seedCycleRuns(336, NOW - 91 * DAY_MS, "first-");
     const retention = createRetentionManager(env.DB, () => NOW);
 
     expect(await retention.purge(30)).toEqual({
-      itemsDeleted: 6_000,
+      itemsDeleted: 6000,
       statesDeleted: 0,
       cycleRunsDeleted: 336,
       itemsBacklogRemaining: false,
       cycleRunsBacklogRemaining: false,
     });
 
-    await seedItems(4_000, "second-", NOW - 31 * DAY_MS);
+    await seedItems(4000, "second-", NOW - 31 * DAY_MS);
     await seedCycleRuns(336, NOW - 91 * DAY_MS, "second-");
     expect(await retention.purge(30)).toEqual({
-      itemsDeleted: 4_000,
+      itemsDeleted: 4000,
       statesDeleted: 0,
       cycleRunsDeleted: 336,
       itemsBacklogRemaining: false,

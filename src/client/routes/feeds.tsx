@@ -65,7 +65,7 @@ const RANK: Record<DisplayStatus, number> = {
   paused: 6,
 };
 
-const STATUS_OPTIONS: [DisplayStatus | "deactivated" | "", string][] = [
+const STATUS_OPTIONS: Array<[DisplayStatus | "deactivated" | "", string]> = [
   ["", "All statuses"],
   ["failing", "Failing"],
   ["rate_limited", "Rate limited"],
@@ -78,35 +78,50 @@ const STATUS_OPTIONS: [DisplayStatus | "deactivated" | "", string][] = [
 /** Maps the API status + deactivation reason onto a labeled display state. */
 function displayStatus(f: FeedListItem): DisplayStatus {
   if (f.status === "deactivated") {
-    if (f.deactivatedReason === "manual") return "paused";
+    if (f.deactivatedReason === "manual") {
+      return "paused";
+    }
 
-    if (f.deactivatedReason?.startsWith("automatic")) return "auto_deactivated";
+    if (f.deactivatedReason?.startsWith("automatic")) {
+      return "auto_deactivated";
+    }
 
     return "legacy_deactivated";
   }
 
-  if (f.status === "active") return "healthy";
+  if (f.status === "active") {
+    return "healthy";
+  }
 
   return f.status;
 }
 
 /** Whether a row matches the status filter ("deactivated" spans auto + legacy). */
 function matchesStatus(s: DisplayStatus, filter: string): boolean {
-  if (filter === "") return true;
+  if (filter === "") {
+    return true;
+  }
 
-  if (filter === "deactivated")
+  if (filter === "deactivated") {
     return s === "auto_deactivated" || s === "legacy_deactivated";
+  }
 
   return s === filter;
 }
 
 /** Next-eligibility cell text; deactivated Feeds are never scheduled. */
 function nextEligibility(f: FeedListItem): string {
-  if (f.deactivatedAt != null) return "Not scheduled";
+  if (f.deactivatedAt !== null && f.deactivatedAt !== undefined) {
+    return "Not scheduled";
+  }
 
-  if (f.nextCheckAt == null) return "Next cycle";
+  if (f.nextCheckAt === null || f.nextCheckAt === undefined) {
+    return "Next cycle";
+  }
 
-  if (f.nextCheckAt <= Date.now()) return "Eligible now";
+  if (f.nextCheckAt <= Date.now()) {
+    return "Eligible now";
+  }
 
   return formatTime(f.nextCheckAt);
 }
@@ -122,23 +137,32 @@ function feedDomain(feedUrl: string): string {
 
 /** Missing older timestamps are unknown, not proof that a check never happened. */
 function historyTime(timestamp: number | null): string {
-  if (timestamp == null) return "Not recorded";
+  if (timestamp === null || timestamp === undefined) {
+    return "Not recorded";
+  }
 
   return formatTime(timestamp);
 }
 
 /** Secondary evidence line under a Feed title (reason and last error). */
-function evidence(f: FeedListItem, s: DisplayStatus): string[] {
-  const parts: string[] = [];
+function evidence(f: FeedListItem, s: DisplayStatus): Array<string> {
+  const parts: Array<string> = [];
 
-  if (s === "paused") parts.push("Manually paused");
+  if (s === "paused") {
+    parts.push("Manually paused");
+  }
 
-  if (s === "legacy_deactivated")
+  if (s === "legacy_deactivated") {
     parts.push("Deactivated before reason tracking — cause unknown");
+  }
 
-  if (s === "rate_limited") parts.push("HTTP 429 on latest check");
+  if (s === "rate_limited") {
+    parts.push("HTTP 429 on latest check");
+  }
 
-  if (f.lastError && s !== "healthy" && s !== "paused") parts.push(f.lastError);
+  if (f.lastError && s !== "healthy" && s !== "paused") {
+    parts.push(f.lastError);
+  }
 
   return parts;
 }
@@ -207,16 +231,21 @@ function ImportOpml() {
         `${res.duplicates} duplicate${res.duplicates === 1 ? "" : "s"} skipped`,
       ];
 
-      if (res.errors.length > 0)
+      if (res.errors.length > 0) {
         parts.push(`${res.errors.length} failed (${res.errors.join(", ")})`);
+      }
+
       setNotice(parts.join(" · "));
       await router.invalidate();
-    } catch (err) {
+    } catch (error) {
       setNotice(
-        `Import failed${err instanceof ApiError ? ` (${err.status})` : ""}.`,
+        `Import failed${error instanceof ApiError ? ` (${error.status})` : ""}.`,
       );
     } finally {
-      if (fileRef.current) fileRef.current.value = "";
+      if (fileRef.current) {
+        fileRef.current.value = "";
+      }
+
       setBusy(false);
       buttonRef.current?.focus();
     }
@@ -234,7 +263,9 @@ function ImportOpml() {
         onChange={(e) => {
           const file = e.target.files?.[0];
 
-          if (file) void importFile(file);
+          if (file) {
+            void importFile(file);
+          }
         }}
       />
       <Button

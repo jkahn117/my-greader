@@ -1,5 +1,20 @@
 import { Hono } from "hono";
-import * as v from "valibot";
+import {
+  boolean,
+  integer,
+  minLength,
+  minValue,
+  object,
+  optional,
+  parse,
+  picklist,
+  pipe,
+  regex,
+  safeParse,
+  string,
+  transform,
+} from "valibot";
+import type { InferOutput } from "valibot";
 import { createLogger } from "../lib/logger";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createActivityReader } from "../feed/activity";
@@ -9,18 +24,16 @@ import {
   createFeedHistory,
   decodeCursor,
   encodeCursor,
-  type LatestFeedAttempt,
 } from "../feed/history";
+import type { LatestFeedAttempt } from "../feed/history";
 import { countEligibleFeeds, createFeedHealth } from "../feed/poll";
 import {
   createReadingMetrics,
   isValidTimezone,
   zonedDays,
 } from "../feed/reading";
-import {
-  createSubscriptionLifecycle,
-  type SubRow,
-} from "../feed/subscriptions";
+import { createSubscriptionLifecycle } from "../feed/subscriptions";
+import type { SubRow } from "../feed/subscriptions";
 import { parseOpml } from "../lib/opml";
 import { triggerFeedPollingWorkflow } from "./cron";
 import type {
@@ -47,15 +60,25 @@ const handler = new Hono<{ Bindings: Env; Variables: Variables }>();
 const READING_WINDOW_PARAMS = ["7", "14", "30"] as const;
 
 function toAttemptStatus(outcome: string | null): AttemptStatus {
-  if (outcome === "new_items" || outcome === "unchanged") return "ok";
+  if (outcome === "new_items" || outcome === "unchanged") {
+    return "ok";
+  }
 
-  if (outcome === "failed") return "error";
+  if (outcome === "failed") {
+    return "error";
+  }
 
-  if (outcome === "not_modified") return "not_modified";
+  if (outcome === "not_modified") {
+    return "not_modified";
+  }
 
-  if (outcome === "rate_limited") return "rate_limited";
+  if (outcome === "rate_limited") {
+    return "rate_limited";
+  }
 
-  if (outcome === "skipped") return "skipped";
+  if (outcome === "skipped") {
+    return "skipped";
+  }
 
   return "in_progress";
 }
@@ -63,9 +86,13 @@ function toAttemptStatus(outcome: string | null): AttemptStatus {
 function readingWindow(
   value: (typeof READING_WINDOW_PARAMS)[number],
 ): ReadingWindowDays {
-  if (value === "7") return 7;
+  if (value === "7") {
+    return 7;
+  }
 
-  if (value === "14") return 14;
+  if (value === "14") {
+    return 14;
+  }
 
   return 30;
 }
@@ -135,10 +162,10 @@ handler.get("/app/api/overview", async (c) => {
     logger.info("overview summary served", { feedCount: summary.feedCount });
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "overview summary failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to load overview" }, 500);
@@ -168,10 +195,10 @@ handler.get("/app/api/overview/panels", async (c) => {
 
   try {
     panels = await activity.overviewPanels(userId, Date.now(), timezone);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "overview panels failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to load overview panels" }, 500);
@@ -207,9 +234,9 @@ handler.get("/app/api/overview/panels", async (c) => {
         analyticsEngine = { status: "ok", trend30d: data.trend30d };
       }
     }
-  } catch (err) {
+  } catch (error) {
     logger.warn("analytics engine panel degraded", {
-      error: err instanceof Error ? err.message : String(err),
+      error: error instanceof Error ? error.message : String(error),
     });
     analyticsEngine = { status: "unavailable" };
   }
@@ -267,10 +294,10 @@ handler.get("/app/api/feeds", async (c) => {
     logger.info("feeds list served", { feedCount: feeds.length });
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "feeds list failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to load feeds" }, 500);
@@ -318,13 +345,13 @@ handler.get("/app/api/feeds/:feedId", async (c) => {
 // The shared Feed, Items, and other Users' Subscriptions remain intact.
 // ---------------------------------------------------------------------------
 
-const RemoveSubscriptionParams = v.object({
-  feedId: v.pipe(v.string(), v.minLength(1)),
+const RemoveSubscriptionParams = object({
+  feedId: pipe(string(), minLength(1)),
 });
 
 handler.delete("/app/api/feeds/:feedId", async (c) => {
   const userId = c.get("userId");
-  const parsed = v.safeParse(RemoveSubscriptionParams, c.req.param());
+  const parsed = safeParse(RemoveSubscriptionParams, c.req.param());
 
   if (!parsed.success) {
     return c.json({ error: "invalid feed ID" }, 400);
@@ -419,14 +446,14 @@ const ATTEMPTS_PAGE_LIMIT = 25;
 
 const ATTEMPTS_PAGE_MAX = 50;
 
-const AttemptsQuery = v.object({
-  limit: v.optional(
-    v.pipe(
-      v.string(),
-      v.regex(/^\d+$/, "limit must be a positive integer"),
-      v.transform(Number),
-      v.integer("limit must be a positive integer"),
-      v.minValue(1, "limit must be a positive integer"),
+const AttemptsQuery = object({
+  limit: optional(
+    pipe(
+      string(),
+      regex(/^\d+$/, "limit must be a positive integer"),
+      transform(Number),
+      integer("limit must be a positive integer"),
+      minValue(1, "limit must be a positive integer"),
     ),
     String(ATTEMPTS_PAGE_LIMIT),
   ),
@@ -446,7 +473,7 @@ handler.get("/app/api/feeds/:feedId/attempts", async (c) => {
     return c.json({ error: "feed not found" }, 404);
   }
 
-  const parsedQuery = v.safeParse(AttemptsQuery, c.req.query());
+  const parsedQuery = safeParse(AttemptsQuery, c.req.query());
 
   if (!parsedQuery.success) {
     return c.json({ error: "limit must be a positive integer" }, 400);
@@ -472,7 +499,7 @@ handler.get("/app/api/feeds/:feedId/attempts", async (c) => {
 
   const itemMap = await history.attemptItems(rows.map((row) => row.id));
 
-  const attempts: FeedAttempt[] = rows.map((row) => ({
+  const attempts: Array<FeedAttempt> = rows.map((row) => ({
     id: row.id,
     cycleRunId: row.cycleRunId,
     startedAt: row.startedAt,
@@ -511,8 +538,8 @@ handler.get("/app/api/feeds/:feedId/attempts", async (c) => {
 // display-timezone days, scoped to the user's current subscriptions.
 // ---------------------------------------------------------------------------
 
-const ReadingQuery = v.object({
-  days: v.optional(v.picklist(READING_WINDOW_PARAMS), "7"),
+const ReadingQuery = object({
+  days: optional(picklist(READING_WINDOW_PARAMS), "7"),
 });
 
 handler.get("/app/api/reading", async (c) => {
@@ -523,7 +550,7 @@ handler.get("/app/api/reading", async (c) => {
     return c.json({ error: "database unavailable" }, 503);
   }
 
-  const parsed = v.safeParse(ReadingQuery, c.req.query());
+  const parsed = safeParse(ReadingQuery, c.req.query());
 
   if (!parsed.success) {
     return c.json(
@@ -543,7 +570,7 @@ handler.get("/app/api/reading", async (c) => {
     timezone = "UTC";
   }
 
-  const retentionDays = parseInt(c.env.ITEM_RETENTION_DAYS ?? "30", 10);
+  const retentionDays = Number.parseInt(c.env.ITEM_RETENTION_DAYS ?? "30", 10);
 
   try {
     const now = Date.now();
@@ -579,10 +606,10 @@ handler.get("/app/api/reading", async (c) => {
     });
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "reading metrics failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to load reading metrics" }, 500);
@@ -620,7 +647,7 @@ handler.post("/app/api/import", async (c) => {
 
   let imported = 0;
   let duplicates = 0;
-  const errors: string[] = [];
+  const errors: Array<string> = [];
 
   for (const parsed of parsedList) {
     try {
@@ -631,12 +658,15 @@ handler.post("/app/api/import", async (c) => {
         feedHtmlUrl: parsed.htmlUrl ?? undefined,
       });
 
-      if (result.created) imported++;
-      else duplicates++;
-    } catch (err) {
+      if (result.created) {
+        imported++;
+      } else {
+        duplicates++;
+      }
+    } catch (error) {
       logger.error("error importing feed", {
         feedUrl: parsed.feedUrl,
-        err: String(err),
+        err: String(error),
       });
       errors.push(parsed.feedUrl);
     }
@@ -663,7 +693,7 @@ handler.post("/app/api/import", async (c) => {
 // time only (deactivated and unsubscribed feeds stay excluded).
 // ---------------------------------------------------------------------------
 
-const SyncBody = v.object({ force: v.optional(v.boolean()) });
+const SyncBody = object({ force: optional(boolean()) });
 
 handler.post("/app/api/feeds/sync", async (c) => {
   const userId = c.get("userId");
@@ -673,12 +703,12 @@ handler.post("/app/api/feeds/sync", async (c) => {
     return c.json({ error: "database unavailable" }, 503);
   }
 
-  let parsedBody: v.InferOutput<typeof SyncBody> = {};
+  let parsedBody: InferOutput<typeof SyncBody> = {};
   const raw = await c.req.text();
 
   if (raw.length > 0) {
     try {
-      parsedBody = v.parse(SyncBody, JSON.parse(raw));
+      parsedBody = parse(SyncBody, JSON.parse(raw));
     } catch {
       return c.json({ error: "invalid request body" }, 400);
     }
@@ -704,10 +734,10 @@ handler.post("/app/api/feeds/sync", async (c) => {
     };
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "manual sync failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to start sync" }, 503);

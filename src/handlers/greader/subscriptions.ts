@@ -1,11 +1,18 @@
 import { Hono } from "hono";
-import * as v from "valibot";
+import {
+  minLength,
+  object,
+  optional,
+  picklist,
+  pipe,
+  safeParse,
+  string,
+  trim,
+} from "valibot";
 import { createLogger } from "../../lib/logger";
 import { analyticsEnabled, createMetrics } from "../../lib/metrics";
-import {
-  createSubscriptionLifecycle,
-  type SubObserver,
-} from "../../feed/subscriptions";
+import { createSubscriptionLifecycle } from "../../feed/subscriptions";
+import type { SubObserver } from "../../feed/subscriptions";
 import type { Variables } from "./helpers";
 
 const subs = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -58,7 +65,9 @@ subs.get("/reader/api/0/tag/list", async (c) => {
   const folders = new Set(
     (await lifecycle.list(c.get("userId")))
       .map((subscription) => subscription.folder)
-      .filter((folder): folder is string => folder != null),
+      .filter(
+        (folder): folder is string => folder !== null && folder !== undefined,
+      ),
   );
 
   logger.info("tag/list", { folders: folders.size });
@@ -75,8 +84,8 @@ subs.get("/reader/api/0/tag/list", async (c) => {
 // POST /reader/api/0/subscription/quickadd
 // ---------------------------------------------------------------------------
 
-const quickaddSchema = v.object({
-  quickadd: v.pipe(v.string(), v.trim(), v.minLength(1)),
+const quickaddSchema = object({
+  quickadd: pipe(string(), trim(), minLength(1)),
 });
 
 subs.post("/reader/api/0/subscription/quickadd", async (c) => {
@@ -87,7 +96,7 @@ subs.post("/reader/api/0/subscription/quickadd", async (c) => {
 
   const userId = c.get("userId");
 
-  const parsed = v.safeParse(quickaddSchema, await c.req.parseBody());
+  const parsed = safeParse(quickaddSchema, await c.req.parseBody());
 
   if (!parsed.success) {
     logger.warn("quickadd missing feedUrl");
@@ -120,12 +129,12 @@ subs.post("/reader/api/0/subscription/quickadd", async (c) => {
 // POST /reader/api/0/subscription/edit
 // ---------------------------------------------------------------------------
 
-const subscriptionEditSchema = v.object({
-  ac: v.picklist(["subscribe", "unsubscribe", "edit"]),
-  s: v.pipe(v.string(), v.minLength(1)),
-  t: v.optional(v.string()),
-  a: v.optional(v.string()),
-  r: v.optional(v.string()),
+const subscriptionEditSchema = object({
+  ac: picklist(["subscribe", "unsubscribe", "edit"]),
+  s: pipe(string(), minLength(1)),
+  t: optional(string()),
+  a: optional(string()),
+  r: optional(string()),
 });
 
 subs.post("/reader/api/0/subscription/edit", async (c) => {
@@ -142,7 +151,7 @@ subs.post("/reader/api/0/subscription/edit", async (c) => {
   const userId = c.get("userId");
 
   const body = await c.req.parseBody();
-  const parsed = v.safeParse(subscriptionEditSchema, body);
+  const parsed = safeParse(subscriptionEditSchema, body);
 
   if (!parsed.success) {
     logger.warn("subscription/edit bad request", {
@@ -219,17 +228,22 @@ subs.post("/reader/api/0/subscription/edit", async (c) => {
   if (ac === "edit") {
     let folder: string | null | undefined = undefined;
 
-    if (r?.startsWith("user/-/label/")) folder = null;
+    if (r?.startsWith("user/-/label/")) {
+      folder = null;
+    }
 
-    if (a?.startsWith("user/-/label/"))
+    if (a?.startsWith("user/-/label/")) {
       folder = a.slice("user/-/label/".length);
+    }
 
     const result = await lifecycle.edit(userId, feedRef, {
       title: t,
       folder,
     });
 
-    if (!result) return c.text("Error", 404);
+    if (!result) {
+      return c.text("Error", 404);
+    }
   }
 
   c.executionCtx.waitUntil(metrics.flush());

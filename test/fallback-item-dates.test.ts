@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { apiTokens, cycleRuns, feeds, items, users } from "../src/db/schema";
-import { createFeedPoller, type FeedToCheck } from "../src/feed/poll";
+import { createFeedPoller } from "../src/feed/poll";
 import { createSubscriptionLifecycle } from "../src/feed/subscriptions";
 import { deriveItemId, sha256 } from "../src/lib/crypto";
 import { getDb } from "../src/lib/db";
@@ -65,7 +65,9 @@ async function poll(feedId: string, cycleNumber: number) {
 
   const feed = await db.select().from(feeds).where(eq(feeds.id, feedId)).get();
 
-  if (!feed) throw new Error(`Feed ${feedId} was not created`);
+  if (!feed) {
+    throw new Error(`Feed ${feedId} was not created`);
+  }
 
   const poller = createFeedPoller(
     env.DB,
@@ -75,7 +77,7 @@ async function poll(feedId: string, cycleNumber: number) {
   );
 
   // SAFETY: The selected Feed row has every persisted field required by FeedToCheck.
-  return poller.poll(feed as FeedToCheck, { cycleRunId, attemptId });
+  return poller.poll(feed, { cycleRunId, attemptId });
 }
 
 /** Exercises GReader endpoints with the fixture User's API Token. */

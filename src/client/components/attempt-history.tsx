@@ -35,15 +35,25 @@ const STRIP_CHECKS = 10;
 
 /** Short outcome label used across strip, results and badges. */
 export function attemptLabel(a: FeedAttempt): string {
-  if (a.status === "ok") return a.itemsAdded ? "New items" : "Unchanged";
+  if (a.status === "ok") {
+    return a.itemsAdded ? "New items" : "Unchanged";
+  }
 
-  if (a.status === "not_modified") return "Not modified";
+  if (a.status === "not_modified") {
+    return "Not modified";
+  }
 
-  if (a.status === "rate_limited") return "Rate limited";
+  if (a.status === "rate_limited") {
+    return "Rate limited";
+  }
 
-  if (a.status === "error") return "Failed";
+  if (a.status === "error") {
+    return "Failed";
+  }
 
-  if (a.status === "skipped") return "Skipped";
+  if (a.status === "skipped") {
+    return "Skipped";
+  }
 
   return "In progress";
 }
@@ -53,33 +63,54 @@ function outcomeLine(a: FeedAttempt): string {
   const label = attemptLabel(a);
 
   if (a.status === "rate_limited" || a.status === "error") {
-    if (a.httpStatus != null && a.httpStatus !== 200)
+    if (
+      a.httpStatus !== null &&
+      a.httpStatus !== undefined &&
+      a.httpStatus !== 200
+    ) {
       return `${label} · HTTP ${a.httpStatus}`;
+    }
 
-    if (a.errorKind) return `${label} · ${errorKindLabel(a.errorKind)}`;
+    if (a.errorKind) {
+      return `${label} · ${errorKindLabel(a.errorKind)}`;
+    }
   }
 
-  if (a.status === "not_modified") return `${label} · HTTP 304`;
+  if (a.status === "not_modified") {
+    return `${label} · HTTP 304`;
+  }
 
   return label;
 }
 
 function outcomeTextClass(a: FeedAttempt): string {
-  if (a.status === "rate_limited") return "text-warning-foreground";
+  if (a.status === "rate_limited") {
+    return "text-warning-foreground";
+  }
 
-  if (a.status === "error") return "text-destructive";
+  if (a.status === "error") {
+    return "text-destructive";
+  }
 
-  if (a.status === "ok" && a.itemsAdded) return "text-primary";
+  if (a.status === "ok" && a.itemsAdded) {
+    return "text-primary";
+  }
 
   return "text-muted-foreground";
 }
 
 function errorKindLabel(kind: string): string {
-  if (kind === "http") return "HTTP error";
+  if (kind === "http") {
+    return "HTTP error";
+  }
 
-  if (kind === "network") return "Network error";
+  if (kind === "network") {
+    return "Network error";
+  }
 
-  if (kind === "parse") return "Parse failure";
+  if (kind === "parse") {
+    return "Parse failure";
+  }
 
   return "Unclassified error";
 }
@@ -110,14 +141,17 @@ function attemptExplanation(a: FeedAttempt): string {
     case "rate_limited":
       return "Feed server requested Backoff. Current eligibility and interval are shown above.";
     case "error":
-      if (a.errorKind === "network")
+      if (a.errorKind === "network") {
         return "The request did not complete at the network level. No response was received to classify.";
+      }
 
-      if (a.errorKind === "parse")
+      if (a.errorKind === "parse") {
         return "A response was received but could not be parsed as a Feed. This alone does not prove the publisher's XML is malformed.";
+      }
 
-      if (a.httpStatus != null)
+      if (a.httpStatus !== null && a.httpStatus !== undefined) {
         return `The server responded with HTTP ${a.httpStatus}. The status alone does not identify why.`;
+      }
 
       return "The check failed without a recorded classification.";
     case "skipped":
@@ -135,22 +169,34 @@ function attemptExplanation(a: FeedAttempt): string {
 
 /** Outcome strip colors: blue ingestion, amber warning, red failure, neutral otherwise. */
 function tickClass(a: FeedAttempt): string {
-  if (a.status === "ok" && a.itemsAdded) return "bg-primary text-white";
+  if (a.status === "ok" && a.itemsAdded) {
+    return "bg-primary text-white";
+  }
 
-  if (a.status === "rate_limited") return "bg-warning text-warning-foreground";
+  if (a.status === "rate_limited") {
+    return "bg-warning text-warning-foreground";
+  }
 
-  if (a.status === "error") return "bg-destructive text-white";
+  if (a.status === "error") {
+    return "bg-destructive text-white";
+  }
 
-  if (a.status === "in_progress")
+  if (a.status === "in_progress") {
     return "border-2 border-dashed border-primary bg-card text-primary";
+  }
 
   return "bg-muted-foreground/30 text-foreground";
 }
 
 function tickText(a: FeedAttempt): string {
   if (a.status === "rate_limited" || a.status === "error") {
-    if (a.httpStatus != null && a.httpStatus !== 200)
+    if (
+      a.httpStatus !== null &&
+      a.httpStatus !== undefined &&
+      a.httpStatus !== 200
+    ) {
       return String(a.httpStatus);
+    }
 
     return a.errorKind === "network"
       ? "NET"
@@ -159,7 +205,9 @@ function tickText(a: FeedAttempt): string {
         : "ERR";
   }
 
-  if (a.status === "in_progress") return "…";
+  if (a.status === "in_progress") {
+    return "…";
+  }
 
   return "";
 }
@@ -186,10 +234,14 @@ export function useFeedAttempts(feedId: string): FeedAttemptsState {
     let cancelled = false;
     apiGet<FeedAttemptsResponse>(`/app/api/feeds/${feedId}/attempts`)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+        }
       })
       .catch(() => {
-        if (!cancelled) setError(true);
+        if (!cancelled) {
+          setError(true);
+        }
       });
 
     return () => {
@@ -198,7 +250,10 @@ export function useFeedAttempts(feedId: string): FeedAttemptsState {
   }, [feedId]);
 
   async function loadMore() {
-    if (!data?.nextCursor) return;
+    if (!data?.nextCursor) {
+      return;
+    }
+
     setLoadingMore(true);
 
     try {
@@ -226,7 +281,9 @@ export function currentProblem(data: FeedAttemptsResponse): string | null {
   const { problem, rateLimited } = data.streaks;
   const streak = problem.count > 0 ? problem : rateLimited;
 
-  if (streak.count === 0) return null;
+  if (streak.count === 0) {
+    return null;
+  }
 
   const noun =
     problem.count > 0 ? "consecutive failed" : "consecutive rate-limited";
@@ -384,12 +441,17 @@ export function CheckHistory({
 }
 
 function groupLabel(g: { kind: string; httpStatus: number | null }): string {
-  if (g.kind === "rate_limited") return "HTTP 429 · rate limited";
+  if (g.kind === "rate_limited") {
+    return "HTTP 429 · rate limited";
+  }
 
-  if (g.kind === "http")
-    return g.httpStatus != null && g.httpStatus !== 200
+  if (g.kind === "http") {
+    return g.httpStatus !== null &&
+      g.httpStatus !== undefined &&
+      g.httpStatus !== 200
       ? `HTTP ${g.httpStatus}`
       : "HTTP error";
+  }
 
   return errorKindLabel(g.kind);
 }
@@ -494,13 +556,17 @@ function isResultsFilter(value: string): value is ResultsFilter {
 }
 
 function matchesFilter(a: FeedAttempt, filter: ResultsFilter): boolean {
-  if (filter === "problems")
+  if (filter === "problems") {
     return a.status === "error" || a.status === "rate_limited";
+  }
 
-  if (filter === "successful")
+  if (filter === "successful") {
     return a.status === "ok" || a.status === "not_modified";
+  }
 
-  if (filter === "skipped") return a.status === "skipped";
+  if (filter === "skipped") {
+    return a.status === "skipped";
+  }
 
   return true;
 }
@@ -610,7 +676,8 @@ function ResultRow({
                     {parserLabel(attempt.parserState)}
                   </Detail>
                   <Detail label="Duration">
-                    {attempt.durationMs != null
+                    {attempt.durationMs !== null &&
+                    attempt.durationMs !== undefined
                       ? `${attempt.durationMs} ms`
                       : "Not finished"}
                   </Detail>
@@ -709,7 +776,9 @@ export function Results({
             <DropdownMenuRadioGroup
               value={filter}
               onValueChange={(value) => {
-                if (isResultsFilter(value)) setFilter(value);
+                if (isResultsFilter(value)) {
+                  setFilter(value);
+                }
               }}
             >
               {RESULTS_FILTERS.map((key) => (

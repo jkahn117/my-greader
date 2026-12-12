@@ -6,12 +6,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "../src/lib/db";
 import { users } from "../src/db/schema";
+import type workerEntry from "../src/index";
 
 const ISSUER = "https://test-team.cloudflareaccess.com";
 
 const NOW = 1_800_000_000;
 
-let worker: typeof import("../src/index").default;
+let worker: typeof workerEntry;
 
 let key: CryptoKeyPair;
 
@@ -22,11 +23,17 @@ let jwksFetch: ReturnType<typeof vi.fn>;
 // Simulate representative key-service failures at the external boundary.
 function failJwksWith(failure: "http" | "network" | "json" | "schema"): void {
   jwksFetch.mockImplementation(async () => {
-    if (failure === "network") throw new Error("JWKS unavailable");
+    if (failure === "network") {
+      throw new Error("JWKS unavailable");
+    }
 
-    if (failure === "json") return new Response("{", { status: 200 });
+    if (failure === "json") {
+      return new Response("{", { status: 200 });
+    }
 
-    if (failure === "http") return new Response("Unavailable", { status: 503 });
+    if (failure === "http") {
+      return new Response("Unavailable", { status: 503 });
+    }
 
     return Response.json({ keys: null });
   });
@@ -38,7 +45,7 @@ type JsonValue =
   | boolean
   | number
   | string
-  | JsonValue[]
+  | Array<JsonValue>
   | { [key: string]: JsonValue };
 
 function encode(value: JsonValue): string {
@@ -48,8 +55,8 @@ function encode(value: JsonValue): string {
 // Use unpadded base64url as required by compact JWT serialization.
 function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
     .replace(/=+$/, "");
 }
 
@@ -103,7 +110,9 @@ async function generateRsaKey(): Promise<CryptoKeyPair> {
     ["sign", "verify"],
   );
 
-  if (!("privateKey" in generated)) throw new Error("Expected an RSA key pair");
+  if (!("privateKey" in generated)) {
+    throw new Error("Expected an RSA key pair");
+  }
 
   return generated;
 }
@@ -112,7 +121,9 @@ async function generateRsaKey(): Promise<CryptoKeyPair> {
 async function publicJwk(pair: CryptoKeyPair): Promise<JsonWebKey> {
   const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
 
-  if (exported instanceof ArrayBuffer) throw new Error("Expected a JWK");
+  if (exported instanceof ArrayBuffer) {
+    throw new Error("Expected a JWK");
+  }
 
   return exported;
 }

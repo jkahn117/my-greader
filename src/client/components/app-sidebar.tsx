@@ -45,7 +45,9 @@ function useAttentionCount(): number | null {
     let cancelled = false;
     apiGet<OverviewResponse>("/app/api/overview")
       .then((res) => {
-        if (!cancelled) setCount(res.attention.total);
+        if (!cancelled) {
+          setCount(res.attention.total);
+        }
       })
       .catch(() => {});
 
@@ -58,7 +60,9 @@ function useAttentionCount(): number | null {
 }
 
 function NavBadge({ count }: { count: number }) {
-  if (count === 0) return null;
+  if (count === 0) {
+    return null;
+  }
 
   return (
     <span className="ml-auto rounded-[5px] bg-[#493c2c] px-1.5 py-0.5 text-[11px] font-medium text-[#ffcf87]">

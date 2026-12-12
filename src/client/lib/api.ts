@@ -5,7 +5,7 @@ type JsonValue =
   | boolean
   | number
   | string
-  | JsonValue[]
+  | Array<JsonValue>
   | { [key: string]: JsonValue };
 
 export class ApiError extends Error {

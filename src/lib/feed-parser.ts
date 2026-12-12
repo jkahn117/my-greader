@@ -1,9 +1,5 @@
-import {
-  parseFeed as parseWithFeedsmith,
-  type AtomFeed,
-  type RdfFeed,
-  type RssFeed,
-} from "feedsmith";
+import { parseFeed as parseWithFeedsmith } from "feedsmith";
+import type { AtomFeed, RdfFeed, RssFeed } from "feedsmith";
 import { XMLValidator } from "fast-xml-parser";
 
 export interface ParsedFeedItem {
@@ -23,7 +19,7 @@ export interface ParsedFeed {
   title: string | null;
   link: string | null;
   ttl: number | null;
-  items: ParsedFeedItem[];
+  items: Array<ParsedFeedItem>;
 }
 
 /** Keeps invalid dates absent so polling can apply its fetched-time fallback. */

@@ -47,9 +47,9 @@ export interface ReadingPanelData {
   windowDays: number;
   /** Zero-filled per-day marked-read counts in display timezone; boundary
    *  days (oldest and today) are partial. */
-  daily: { date: string; count: number }[];
+  daily: Array<{ date: string; count: number }>;
   total: number;
-  topFeeds: { feedId: string; title: string | null; count: number }[];
+  topFeeds: Array<{ feedId: string; title: string | null; count: number }>;
 }
 
 /** Per-feed health buckets derived from each subscribed feed's latest
@@ -93,12 +93,12 @@ export interface OverviewPanelsResponse {
   reading: ReadingPanelData;
   feedHealth: FeedHealthData;
   cycle: CycleData;
-  needsAttention: AttentionFeed[];
+  needsAttention: Array<AttentionFeed>;
   /** Manually paused feeds — a footnote, never counted as failures. */
   manuallyPaused: number;
   /** Optional Analytics Engine projection — degrades independently. */
   analyticsEngine:
-    | { status: "ok"; trend30d: { day: string; newArticles: number }[] }
+    | { status: "ok"; trend30d: Array<{ day: string; newArticles: number }> }
     | { status: "unavailable" };
   generatedAt: number;
 }
@@ -147,8 +147,8 @@ export interface FeedListItem {
 
 /** GET /app/api/feeds — all of the user's subscriptions. */
 export interface FeedsResponse {
-  feeds: FeedListItem[];
-  folders: string[];
+  feeds: Array<FeedListItem>;
+  folders: Array<string>;
   generatedAt: number;
 }
 
@@ -190,12 +190,12 @@ export interface FeedAttempt {
   parserState: string | null;
   itemsAdded: number | null;
   /** Items durably attributed to this attempt (items.attempt_id). */
-  items: { id: string; title: string | null; url: string | null }[];
+  items: Array<{ id: string; title: string | null; url: string | null }>;
 }
 
 /** GET /app/api/feeds/:feedId/attempts — paginated attempt history. */
 export interface FeedAttemptsResponse {
-  attempts: FeedAttempt[];
+  attempts: Array<FeedAttempt>;
   /** Opaque cursor for the next page; null when history is exhausted. */
   nextCursor: string | null;
   /** Streaks over retained terminal checked attempts; `lowerBound` when
@@ -208,7 +208,7 @@ export interface FeedAttemptsResponse {
    *  by recorded evidence; highest count first. */
   problemGroups: {
     windowDays: number;
-    groups: {
+    groups: Array<{
       /** rate_limited | http | network | parse | unknown */
       kind: string;
       /** Structured HTTP status when one was recorded. */
@@ -216,7 +216,7 @@ export interface FeedAttemptsResponse {
       count: number;
       lastAt: number;
       lastMessage: string | null;
-    }[];
+    }>;
   };
   /** legacy = feed checked before attempt tracking; empty = never checked. */
   historyState: "ok" | "legacy" | "empty";
@@ -228,7 +228,7 @@ export interface FeedAttemptsResponse {
 export interface ImportResponse {
   imported: number;
   duplicates: number;
-  errors: string[];
+  errors: Array<string>;
 }
 
 /** POST /app/api/feeds/sync — manual sync trigger outcome. */
@@ -260,7 +260,7 @@ export interface ConnectionInfo {
 
 /** GET /app/api/tokens — the User's tokens plus connection instructions. */
 export interface TokensResponse {
-  tokens: ApiTokenSummary[];
+  tokens: Array<ApiTokenSummary>;
   connection: ConnectionInfo;
   /** Granularity of `lastUsedAt` in minutes. */
   lastUsedResolutionMinutes: number;
@@ -315,9 +315,9 @@ export interface ReadingResponse {
   /** Equals the sum of `daily` and of `byFeed`. */
   markedRead: number;
   /** Every day in the window, oldest first; missing days are zero. */
-  daily: ReadingDay[];
+  daily: Array<ReadingDay>;
   /** Feeds with at least one marked-read item in the window, highest first. */
-  byFeed: ReadingFeedRow[];
+  byFeed: Array<ReadingFeedRow>;
   subscriptionCount: number;
   /** Currently starred items in the user's subscriptions — not windowed. */
   starredCount: number;

@@ -5,13 +5,13 @@
 import { eq } from "drizzle-orm";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createFeedPoller,
-  type FeedPoller,
-  type FeedToCheck,
-  type FeedTransport,
-  type PollAttemptContext,
-  type PollObserver,
+import { createFeedPoller } from "../src/feed/poll";
+import type {
+  FeedPoller,
+  FeedToCheck,
+  FeedTransport,
+  PollAttemptContext,
+  PollObserver,
 } from "../src/feed/poll";
 import worker from "../src/index";
 import { getDb } from "../src/lib/db";
@@ -499,7 +499,9 @@ describe("FeedPoller", () => {
     // They should be filtered out by the backload gate.
     expect(result.outcome).toBe("unchanged");
 
-    if (result.outcome === "unchanged") expect(result.newItems).toBe(0);
+    if (result.outcome === "unchanged") {
+      expect(result.newItems).toBe(0);
+    }
 
     const stored = await db.select().from(items).all();
     expect(stored).toHaveLength(0);

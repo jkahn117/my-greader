@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { Link } from "@tanstack/react-router";
-import * as v from "valibot";
+import { literal, object, optional, safeParse, union } from "valibot";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import type {
   ReadingDay,
@@ -20,8 +20,8 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  type ChartConfig,
 } from "../components/ui/chart";
+import type { ChartConfig } from "../components/ui/chart";
 import { Badge } from "../components/ui/badge";
 import { Skeleton } from "../components/ui/skeleton";
 
@@ -30,22 +30,22 @@ type RouterSearchValue =
   | boolean
   | number
   | string
-  | RouterSearchValue[]
+  | Array<RouterSearchValue>
   | { [key: string]: RouterSearchValue };
 
 interface ReadingSearch {
   days: ReadingWindowDays;
 }
 
-const readingSearchSchema = v.object({
-  days: v.optional(
-    v.union([
-      v.literal(7),
-      v.literal(14),
-      v.literal(30),
-      v.literal("7"),
-      v.literal("14"),
-      v.literal("30"),
+const readingSearchSchema = object({
+  days: optional(
+    union([
+      literal(7),
+      literal(14),
+      literal(30),
+      literal("7"),
+      literal("14"),
+      literal("30"),
     ]),
     7,
   ),
@@ -55,15 +55,19 @@ const readingSearchSchema = v.object({
 export function parseReadingSearch(
   search: Record<string, RouterSearchValue>,
 ): ReadingSearch {
-  const parsed = v.safeParse(readingSearchSchema, search);
+  const parsed = safeParse(readingSearchSchema, search);
 
-  if (!parsed.success) return { days: 7 };
+  if (!parsed.success) {
+    return { days: 7 };
+  }
 
-  if (parsed.output.days === 14 || parsed.output.days === "14")
+  if (parsed.output.days === 14 || parsed.output.days === "14") {
     return { days: 14 };
+  }
 
-  if (parsed.output.days === 30 || parsed.output.days === "30")
+  if (parsed.output.days === 30 || parsed.output.days === "30") {
     return { days: 30 };
+  }
 
   return { days: 7 };
 }
@@ -119,7 +123,7 @@ function DailyChart({
   daily,
   timezone,
 }: {
-  daily: ReadingDay[];
+  daily: Array<ReadingDay>;
   timezone: string;
 }) {
   const weekly = daily.length <= 8;
@@ -164,7 +168,9 @@ function DailyChart({
                 labelFormatter={(_, payload) => {
                   // SAFETY: BarChart receives the ReadingDay-derived data array above.
                   const row = (
-                    payload as readonly { payload?: ReadingDay }[] | undefined
+                    payload as
+                      | ReadonlyArray<{ payload?: ReadingDay }>
+                      | undefined
                   )?.[0]?.payload;
 
                   return row?.date

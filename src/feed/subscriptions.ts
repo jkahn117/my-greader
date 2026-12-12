@@ -83,7 +83,7 @@ export interface SubscriptionLifecycle {
     feedRef: string,
     updates: EditUpdates,
   ): Promise<SubRow | null>;
-  list(userId: string): Promise<SubRow[]>;
+  list(userId: string): Promise<Array<SubRow>>;
   get(userId: string, feedId: string): Promise<SubRow | null>;
 }
 
@@ -166,7 +166,9 @@ export function createSubscriptionLifecycle(
       htmlUrl: options?.feedHtmlUrl,
     });
 
-    if (!feed) throw new Error("failed to ensure feed");
+    if (!feed) {
+      throw new Error("failed to ensure feed");
+    }
 
     const subId = crypto.randomUUID();
 
@@ -197,7 +199,9 @@ export function createSubscriptionLifecycle(
   async function unsubscribe(userId: string, feedRef: string): Promise<void> {
     const feed = await resolveFeed(feedRef);
 
-    if (!feed) return;
+    if (!feed) {
+      return;
+    }
 
     await d
       .delete(subscriptions)
@@ -218,13 +222,19 @@ export function createSubscriptionLifecycle(
   ): Promise<SubRow | null> {
     const feed = await resolveFeed(feedRef);
 
-    if (!feed) return null;
+    if (!feed) {
+      return null;
+    }
 
     const set: Partial<typeof subscriptions.$inferInsert> = {};
 
-    if (updates.title !== undefined) set.title = updates.title;
+    if (updates.title !== undefined) {
+      set.title = updates.title;
+    }
 
-    if (updates.folder !== undefined) set.folder = updates.folder;
+    if (updates.folder !== undefined) {
+      set.folder = updates.folder;
+    }
 
     if (Object.keys(set).length > 0) {
       await d
@@ -257,12 +267,14 @@ export function createSubscriptionLifecycle(
       )
       .get();
 
-    if (!row) throw new Error("subscription not found");
+    if (!row) {
+      throw new Error("subscription not found");
+    }
 
     return row;
   }
 
-  async function list(userId: string): Promise<SubRow[]> {
+  async function list(userId: string): Promise<Array<SubRow>> {
     return d
       .select(subSelection)
       .from(subscriptions)

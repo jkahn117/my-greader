@@ -22,7 +22,9 @@ async function login(
     "Content-Type": "application/x-www-form-urlencoded",
   });
 
-  if (ip !== null) headers.set("CF-Connecting-IP", ip);
+  if (ip !== null) {
+    headers.set("CF-Connecting-IP", ip);
+  }
 
   const request = new Request(`http://localhost${path}`, {
     method: "POST",

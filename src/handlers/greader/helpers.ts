@@ -1,4 +1,14 @@
-import * as v from "valibot";
+import {
+  integer,
+  maxValue,
+  minValue,
+  number,
+  object,
+  optional,
+  pipe,
+  string,
+  transform,
+} from "valibot";
 import type { StreamScope } from "../../feed/stream";
 
 export type { Variables } from "../../types/context";
@@ -32,39 +42,39 @@ export function parseStreamId(streamId: string): StreamScope {
 // ---------------------------------------------------------------------------
 
 // stream/contents returns full article bodies — keep page size small
-export const streamContentsSchema = v.object({
-  s: v.optional(v.string(), "user/-/state/com.google/reading-list"),
-  n: v.optional(
-    v.pipe(
-      v.string(),
-      v.transform(Number),
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(1000),
+export const streamContentsSchema = object({
+  s: optional(string(), "user/-/state/com.google/reading-list"),
+  n: optional(
+    pipe(
+      string(),
+      transform(Number),
+      number(),
+      integer(),
+      minValue(1),
+      maxValue(1000),
     ),
     "20",
   ),
-  xt: v.optional(v.string()),
-  c: v.optional(v.string()),
-  ot: v.optional(v.pipe(v.string(), v.transform(Number), v.number())),
+  xt: optional(string()),
+  c: optional(string()),
+  ot: optional(pipe(string(), transform(Number), number())),
 });
 
 // stream/items/ids returns IDs only — clients like Current request up to 10000
-export const streamIdsSchema = v.object({
-  s: v.optional(v.string(), "user/-/state/com.google/reading-list"),
-  n: v.optional(
-    v.pipe(
-      v.string(),
-      v.transform(Number),
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(10000),
+export const streamIdsSchema = object({
+  s: optional(string(), "user/-/state/com.google/reading-list"),
+  n: optional(
+    pipe(
+      string(),
+      transform(Number),
+      number(),
+      integer(),
+      minValue(1),
+      maxValue(10_000),
     ),
     "20",
   ),
-  xt: v.optional(v.string()),
-  c: v.optional(v.string()),
-  ot: v.optional(v.pipe(v.string(), v.transform(Number), v.number())),
+  xt: optional(string()),
+  c: optional(string()),
+  ot: optional(pipe(string(), transform(Number), number())),
 });

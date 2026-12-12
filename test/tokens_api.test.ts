@@ -8,7 +8,17 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as v from "valibot";
+import {
+  array,
+  literal,
+  nullable,
+  number,
+  object,
+  parse,
+  safeParse,
+  string,
+} from "valibot";
+import type { GenericSchema, InferOutput } from "valibot";
 import { eq } from "drizzle-orm";
 import worker from "../src/index";
 import { getDb } from "../src/lib/db";
@@ -24,43 +34,43 @@ type JsonValue =
   | boolean
   | number
   | string
-  | JsonValue[]
+  | Array<JsonValue>
   | { [key: string]: JsonValue };
 
 type TokenRequestBody = string | { [key: string]: JsonValue };
 
-const tokenSummarySchema = v.object({
-  id: v.string(),
-  name: v.string(),
-  createdAt: v.number(),
-  lastUsedAt: v.nullable(v.number()),
-  revokedAt: v.nullable(v.number()),
+const tokenSummarySchema = object({
+  id: string(),
+  name: string(),
+  createdAt: number(),
+  lastUsedAt: nullable(number()),
+  revokedAt: nullable(number()),
 });
 
-const tokensResponseSchema = v.object({
-  tokens: v.array(tokenSummarySchema),
-  connection: v.object({
-    mode: v.literal("FreshRSS"),
-    serverUrl: v.string(),
-    username: v.string(),
+const tokensResponseSchema = object({
+  tokens: array(tokenSummarySchema),
+  connection: object({
+    mode: literal("FreshRSS"),
+    serverUrl: string(),
+    username: string(),
   }),
-  lastUsedResolutionMinutes: v.number(),
-  generatedAt: v.number(),
+  lastUsedResolutionMinutes: number(),
+  generatedAt: number(),
 });
 
-const generateTokenResponseSchema = v.object({
+const generateTokenResponseSchema = object({
   token: tokenSummarySchema,
-  rawToken: v.string(),
+  rawToken: string(),
 });
 
-const revokeTokenResponseSchema = v.object({ token: tokenSummarySchema });
+const revokeTokenResponseSchema = object({ token: tokenSummarySchema });
 
 /** Parses token API JSON at the HTTP test boundary. */
-async function parseJson<TSchema extends v.GenericSchema>(
+async function parseJson<TSchema extends GenericSchema>(
   response: Response,
   schema: TSchema,
-): Promise<v.InferOutput<TSchema>> {
-  return v.parse(schema, await response.json());
+): Promise<InferOutput<TSchema>> {
+  return parse(schema, await response.json());
 }
 
 async function fetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -73,7 +83,7 @@ async function fetch(path: string, init: RequestInit = {}): Promise<Response> {
 }
 
 function generate(body: TokenRequestBody) {
-  const text = v.safeParse(v.string(), body);
+  const text = safeParse(string(), body);
 
   return fetch("/app/api/tokens", {
     method: "POST",
@@ -133,7 +143,7 @@ describe("GET /app/api/tokens", () => {
     expect(text).not.toContain(await sha256("tok-a"));
     expect(text).not.toMatch(/tokenHash|token_hash|rawToken/);
 
-    const body = v.parse(tokensResponseSchema, JSON.parse(text));
+    const body = parse(tokensResponseSchema, JSON.parse(text));
     expect(body.tokens.map((t) => t.name).sort()).toEqual(["Old", "Phone"]);
     const phone = body.tokens.find((t) => t.id === "tok-a")!;
     expect(phone.lastUsedAt).toBe(1000);
@@ -179,11 +189,11 @@ describe("POST /app/api/tokens", () => {
   });
 
   it("never writes the raw token to logs", async () => {
-    const lines: string[] = [];
+    const lines: Array<string> = [];
 
     const spies = (["log", "info", "warn", "error", "debug"] as const).map(
       (m) =>
-        vi.spyOn(console, m).mockImplementation((...args: unknown[]) => {
+        vi.spyOn(console, m).mockImplementation((...args: Array<unknown>) => {
           lines.push(args.map((a) => String(a)).join(" "));
         }),
     );
@@ -198,7 +208,9 @@ describe("POST /app/api/tokens", () => {
       expect(lines.length).toBeGreaterThan(0);
       expect(lines.join("\n")).not.toContain(rawToken);
     } finally {
-      for (const spy of spies) spy.mockRestore();
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
     }
   });
 

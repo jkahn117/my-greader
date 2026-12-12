@@ -1,10 +1,18 @@
 import { Hono } from "hono";
-import * as v from "valibot";
+import {
+  maxLength,
+  minLength,
+  object,
+  parse,
+  pipe,
+  string,
+  trim,
+} from "valibot";
 import {
   API_TOKEN_USAGE_WRITE_INTERVAL_MS,
   createApiTokenLifecycle,
-  type ApiTokenSummary as DomainApiTokenSummary,
 } from "../domain/tokens";
+import type { ApiTokenSummary as DomainApiTokenSummary } from "../domain/tokens";
 import { createLogger } from "../lib/logger";
 import type {
   ApiTokenSummary,
@@ -59,10 +67,10 @@ handler.get("/app/api/tokens", async (c) => {
     logger.info("tokens list served", { tokenCount: rows.length });
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "tokens list failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to load tokens" }, 500);
@@ -73,8 +81,8 @@ handler.get("/app/api/tokens", async (c) => {
 // POST /app/api/tokens — generate; the raw token is returned exactly once
 // ---------------------------------------------------------------------------
 
-const GenerateBody = v.object({
-  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+const GenerateBody = object({
+  name: pipe(string(), trim(), minLength(1), maxLength(100)),
 });
 
 handler.post("/app/api/tokens", async (c) => {
@@ -88,7 +96,7 @@ handler.post("/app/api/tokens", async (c) => {
   let name: string;
 
   try {
-    name = v.parse(GenerateBody, await c.req.json()).name;
+    name = parse(GenerateBody, await c.req.json()).name;
   } catch {
     return c.json({ error: "name is required (max 100 characters)" }, 400);
   }
@@ -101,7 +109,10 @@ handler.post("/app/api/tokens", async (c) => {
       (token) => token.id === generated.id,
     );
 
-    if (!row) throw new Error("generated token was not persisted");
+    if (!row) {
+      throw new Error("generated token was not persisted");
+    }
+
     logger.info("token generated", { tokenId: row.id });
 
     const response: GenerateTokenResponse = {
@@ -112,10 +123,10 @@ handler.post("/app/api/tokens", async (c) => {
     c.header("Cache-Control", "no-store");
 
     return c.json(response, 201);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "token generation failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to generate token" }, 500);
@@ -157,15 +168,18 @@ handler.delete("/app/api/tokens/:id", async (c) => {
         ? (await lifecycle.listAll(userId)).find((token) => token.id === id)
         : existing;
 
-    if (!row) throw new Error("revoked token was not persisted");
+    if (!row) {
+      throw new Error("revoked token was not persisted");
+    }
+
     logger.info("token revoked", { tokenId: id });
     const response: RevokeTokenResponse = { token: toSummary(row) };
 
     return c.json(response);
-  } catch (err) {
+  } catch (error) {
     logger.error(
       "token revoke failed",
-      err instanceof Error ? err : { err: String(err) },
+      error instanceof Error ? error : { err: String(error) },
     );
 
     return c.json({ error: "failed to revoke token" }, 500);

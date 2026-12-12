@@ -1,5 +1,6 @@
-import { Hono, type Context } from "hono";
-import * as v from "valibot";
+import { Hono } from "hono";
+import type { Context } from "hono";
+import { array, object, safeParse, string, union } from "valibot";
 import { createLogger } from "../../lib/logger";
 import {
   decodeContinuation,
@@ -18,7 +19,7 @@ const stream = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 interface StreamContentsResponse {
   id: string;
-  items: ReturnType<typeof toGReaderItem>[];
+  items: Array<ReturnType<typeof toGReaderItem>>;
   continuation?: string;
 }
 
@@ -43,9 +44,11 @@ stream.get("/reader/api/0/stream/contents", async (c) => {
 
   const userId = c.get("userId");
 
-  const parsed = v.safeParse(streamContentsSchema, c.req.query());
+  const parsed = safeParse(streamContentsSchema, c.req.query());
 
-  if (!parsed.success) return c.json({ error: "Bad request" }, 400);
+  if (!parsed.success) {
+    return c.json({ error: "Bad request" }, 400);
+  }
 
   const { s, n, xt, c: contToken, ot } = parsed.output;
   const scope = parseStreamId(s);
@@ -68,7 +71,9 @@ stream.get("/reader/api/0/stream/contents", async (c) => {
     items: page.map(toGReaderItem),
   };
 
-  if (continuation) response.continuation = continuation;
+  if (continuation) {
+    response.continuation = continuation;
+  }
 
   return c.json(response);
 });
@@ -89,9 +94,11 @@ stream.get("/reader/api/0/stream/items/ids", async (c) => {
 
   const userId = c.get("userId");
 
-  const parsed = v.safeParse(streamIdsSchema, c.req.query());
+  const parsed = safeParse(streamIdsSchema, c.req.query());
 
-  if (!parsed.success) return c.json({ error: "Bad request" }, 400);
+  if (!parsed.success) {
+    return c.json({ error: "Bad request" }, 400);
+  }
 
   const { s, n, xt, c: contToken, ot } = parsed.output;
   const scope = parseStreamId(s);
@@ -116,7 +123,9 @@ stream.get("/reader/api/0/stream/items/ids", async (c) => {
     })),
   };
 
-  if (continuation) response.continuation = continuation;
+  if (continuation) {
+    response.continuation = continuation;
+  }
 
   return c.json(response);
 });
@@ -132,8 +141,8 @@ stream.get("/reader/api/0/stream/items/ids", async (c) => {
 
 type HonoCtx = Context<{ Bindings: Env; Variables: Variables }>;
 
-const itemIdsSchema = v.object({
-  i: v.union([v.string(), v.array(v.string())]),
+const itemIdsSchema = object({
+  i: union([string(), array(string())]),
 });
 
 async function handleStreamItemsContents(c: HonoCtx) {
@@ -144,15 +153,17 @@ async function handleStreamItemsContents(c: HonoCtx) {
 
   const userId = c.get("userId");
 
-  let rawIds: string[] = [];
+  let rawIds: Array<string> = [];
 
   if (c.req.method === "POST") {
-    const parsed = v.safeParse(
+    const parsed = safeParse(
       itemIdsSchema,
       await c.req.parseBody({ all: true }),
     );
 
-    if (!parsed.success) return c.json({ error: "Bad request" }, 400);
+    if (!parsed.success) {
+      return c.json({ error: "Bad request" }, 400);
+    }
 
     rawIds = Array.isArray(parsed.output.i)
       ? parsed.output.i
@@ -163,8 +174,9 @@ async function handleStreamItemsContents(c: HonoCtx) {
 
   const itemIds = rawIds.map(normalizeItemId).filter(Boolean);
 
-  if (itemIds.length === 0)
+  if (itemIds.length === 0) {
     return c.json({ id: "user/-/state/com.google/reading-list", items: [] });
+  }
 
   const mod = createStreamModule(c.env.DB);
   const rows = await mod.queryByIds({ ids: itemIds, userId });

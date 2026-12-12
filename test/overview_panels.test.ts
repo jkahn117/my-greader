@@ -20,8 +20,8 @@ import {
   itemState,
   subscriptions,
   users,
-  type FeedAttemptOutcome,
 } from "../src/db/schema";
+import type { FeedAttemptOutcome } from "../src/db/schema";
 import type { OverviewPanelsResponse } from "../src/shared/dashboard-api";
 
 const BASE = "http://localhost";
@@ -97,7 +97,8 @@ async function seedAttempt(
     cycleRunId,
     feedId,
     startedAt,
-    completedAt: status == null ? null : startedAt + 100,
+    completedAt:
+      status === null || status === undefined ? null : startedAt + 100,
     outcome:
       status === null
         ? null

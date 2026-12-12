@@ -15,7 +15,7 @@ Project-specific conventions that extend the global baseline.
 ## Validation
 
 - **Valibot** for all API input validation: query params, form bodies, route params
-- Import: `import * as v from "valibot"`
+- Import the Valibot functions you use as named imports; do not use a namespace import.
 
 ## Logging
 

@@ -19,20 +19,20 @@ export interface ZonedDay {
 }
 
 export interface ReadingSummary {
-  daily: { date: string; count: number }[];
-  byFeed: {
+  daily: Array<{ date: string; count: number }>;
+  byFeed: Array<{
     feedId: string;
     title: string | null;
     feedUrl: string;
     deactivated: boolean;
     count: number;
-  }[];
+  }>;
   subscriptionCount: number;
   starredCount: number;
 }
 
 export interface ReadingMetrics {
-  summary(userId: string, days: ZonedDay[]): Promise<ReadingSummary>;
+  summary(userId: string, days: Array<ZonedDay>): Promise<ReadingSummary>;
 }
 
 /** Wall-clock parts of an instant in `timezone` (24h clock). */
@@ -89,8 +89,11 @@ function zonedMidnight(date: string, timezone: string): number {
   while (high - low > 1) {
     const middle = Math.floor((low + high) / 2);
 
-    if (format.format(middle) < date) low = middle;
-    else high = middle;
+    if (format.format(middle) < date) {
+      low = middle;
+    } else {
+      high = middle;
+    }
   }
 
   return high;
@@ -122,10 +125,10 @@ export function zonedDays(
   now: number,
   count: number,
   timezone: string,
-): ZonedDay[] {
+): Array<ZonedDay> {
   const p = zonedParts(now, timezone);
   const today = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
-  const result: ZonedDay[] = [];
+  const result: Array<ZonedDay> = [];
 
   for (let i = count - 1; i >= 0; i--) {
     const date = shiftDate(today, -i);
@@ -209,20 +212,19 @@ export function createReadingMetrics(db: D1Database): ReadingMetrics {
 
       // SAFETY: The daily query selects date and count with these aliases.
       const byDate = new Map(
-        (dailyRes.results as { date: string; count: number }[]).map((r) => [
-          r.date,
-          Number(r.count),
-        ]),
+        (dailyRes.results as Array<{ date: string; count: number }>).map(
+          (r) => [r.date, Number(r.count)],
+        ),
       );
 
       // SAFETY: The per-Feed query selects the fields declared below.
-      const feedRows = feedRes.results as {
+      const feedRows = feedRes.results as Array<{
         feedId: string;
         title: string | null;
         feedUrl: string;
         deactivated: number;
         count: number;
-      }[];
+      }>;
 
       return {
         daily: days.map((d) => ({

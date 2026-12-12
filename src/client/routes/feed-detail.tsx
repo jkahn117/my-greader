@@ -53,7 +53,9 @@ interface ProblemSummary {
 
 /** "the last check" / "the last 3 checks" / "at least the last 500 checks". */
 function lastChecks(n: number, lowerBound: boolean): string {
-  if (n <= 1 && !lowerBound) return "the last check";
+  if (n <= 1 && !lowerBound) {
+    return "the last check";
+  }
 
   return `${lowerBound ? "at least " : ""}the last ${n} checks`;
 }
@@ -68,13 +70,13 @@ function problemSummary(
   history: FeedAttemptsResponse | null,
 ): ProblemSummary {
   const lastSuccess =
-    detail.lastSuccessfulAt != null
+    detail.lastSuccessfulAt !== null && detail.lastSuccessfulAt !== undefined
       ? `Last successful check ${formatDateTime(detail.lastSuccessfulAt)}.`
       : "No successful check recorded.";
 
   const lastError = detail.lastError ? `Last error: ${detail.lastError}. ` : "";
 
-  if (detail.deactivatedAt != null) {
+  if (detail.deactivatedAt !== null && detail.deactivatedAt !== undefined) {
     const when = formatDateTime(detail.deactivatedAt);
 
     switch (detail.deactivatedReason) {
@@ -148,7 +150,7 @@ function problemSummary(
   return {
     tone: "neutral",
     headline: "No current problem. The latest check succeeded.",
-    detail: `${lastSuccess} Last new item ${detail.lastNewItemAt != null ? formatDateTime(detail.lastNewItemAt) : "never recorded"}.`,
+    detail: `${lastSuccess} Last new item ${detail.lastNewItemAt !== null && detail.lastNewItemAt !== undefined ? formatDateTime(detail.lastNewItemAt) : "never recorded"}.`,
   };
 }
 
@@ -233,7 +235,9 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
 
-  const deactivated = detail.deactivatedAt != null;
+  const deactivated =
+    detail.deactivatedAt !== null && detail.deactivatedAt !== undefined;
+
   const summary = problemSummary(detail, attempts.data);
 
   async function runAction(action: "deactivate" | "reactivate") {
@@ -248,10 +252,10 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
       setDetail(res);
       setNotice(`Feed ${action}d.`);
       router.invalidate();
-    } catch (err) {
+    } catch (error) {
       setNotice(
         `${action === "deactivate" ? "Deactivation" : "Reactivation"} failed` +
-          `${err instanceof ApiError ? ` (${err.status})` : ""}.`,
+          `${error instanceof ApiError ? ` (${error.status})` : ""}.`,
       );
     } finally {
       setBusy(false);
@@ -265,7 +269,9 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
       `Remove this subscription?\n\n${detail.title ?? detail.feedUrl}\n\nConnected readers receive the change on their next subscription sync.`,
     );
 
-    if (!confirmed) return;
+    if (!confirmed) {
+      return;
+    }
 
     setBusy(true);
     setNotice(null);
@@ -276,9 +282,9 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
       );
       await router.navigate({ to: "/feeds" });
       await router.invalidate();
-    } catch (err) {
+    } catch (error) {
       setNotice(
-        `Removal failed${err instanceof ApiError ? ` (${err.status})` : ""}.`,
+        `Removal failed${error instanceof ApiError ? ` (${error.status})` : ""}.`,
       );
     } finally {
       setBusy(false);
@@ -290,8 +296,11 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
     setOpenIds((prev) => {
       const next = new Set(prev);
 
-      if (open) next.add(id);
-      else next.delete(id);
+      if (open) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
 
       return next;
     });
@@ -309,7 +318,7 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
 
   const nextEligible = deactivated
     ? { value: "Not eligible", sub: "Deactivated — reactivate to resume" }
-    : detail.nextCheckAt != null
+    : detail.nextCheckAt !== null && detail.nextCheckAt !== undefined
       ? { value: formatDateTime(detail.nextCheckAt) }
       : { value: "Next polling cycle", sub: "Never checked" };
 
@@ -404,7 +413,8 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
               <Stat
                 label="Last new item"
                 value={
-                  detail.lastNewItemAt != null
+                  detail.lastNewItemAt !== null &&
+                  detail.lastNewItemAt !== undefined
                     ? formatDateTime(detail.lastNewItemAt)
                     : "Never"
                 }

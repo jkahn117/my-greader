@@ -40,7 +40,7 @@ export interface FallbackFeed {
   title: string | null;
   link: string | null;
   ttl: string | null;
-  items: FallbackFeedItem[];
+  items: Array<FallbackFeedItem>;
 }
 
 // ---------------------------------------------------------------------------
@@ -51,14 +51,21 @@ export interface FallbackFeed {
 function elementText(element: FeedElement): string | null {
   const ordinaryText = element.textContent?.trim();
 
-  if (ordinaryText) return ordinaryText;
+  if (ordinaryText) {
+    return ordinaryText;
+  }
 
   for (const child of element.childNodes) {
-    if (child.nodeType !== 8) continue;
+    if (child.nodeType !== 8) {
+      continue;
+    }
+
     const commentText = child.textContent?.trim() ?? "";
     const cdata = /^\[CDATA\[([\s\S]*)\]\]$/.exec(commentText);
 
-    if (cdata?.[1]) return cdata[1];
+    if (cdata?.[1]) {
+      return cdata[1];
+    }
   }
 
   return null;
@@ -67,10 +74,15 @@ function elementText(element: FeedElement): string | null {
 function text(parent: FeedElement, selector: string): string | null {
   const element = parent.querySelector(selector);
 
-  if (!element) return null;
+  if (!element) {
+    return null;
+  }
+
   const value = elementText(element);
 
-  if (value || selector !== "link") return value;
+  if (value || selector !== "link") {
+    return value;
+  }
 
   // HTML parsing treats RSS <link> as a void element, leaving its value in the
   // following text node. Recover that standard RSS representation.
@@ -79,7 +91,10 @@ function text(parent: FeedElement, selector: string): string | null {
   while (sibling?.nodeType === 3) {
     const siblingText = sibling.textContent?.trim();
 
-    if (siblingText) return siblingText;
+    if (siblingText) {
+      return siblingText;
+    }
+
     sibling = sibling.nextSibling;
   }
 
@@ -94,7 +109,9 @@ function textByName(parent: FeedElement, localName: string): string | null {
   while (pending.length > 0) {
     const child = pending.shift();
 
-    if (!child) continue;
+    if (!child) {
+      continue;
+    }
 
     if (child.localName.toLowerCase() === lower) {
       return elementText(child);
@@ -125,8 +142,8 @@ function validDate(value: string | null): string | null {
   return value && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
-function parseRssItems(root: FeedElement): FallbackFeedItem[] {
-  const items: FallbackFeedItem[] = [];
+function parseRssItems(root: FeedElement): Array<FallbackFeedItem> {
+  const items: Array<FallbackFeedItem> = [];
   const itemEls = root.querySelectorAll("channel > item, item");
 
   for (const el of itemEls) {
@@ -154,8 +171,8 @@ function parseRssItems(root: FeedElement): FallbackFeedItem[] {
 // Atom 1.0 extraction
 // ---------------------------------------------------------------------------
 
-function parseAtomEntries(root: FeedElement): FallbackFeedItem[] {
-  const entries: FallbackFeedItem[] = [];
+function parseAtomEntries(root: FeedElement): Array<FallbackFeedItem> {
+  const entries: Array<FallbackFeedItem> = [];
   const entryEls = root.querySelectorAll("feed > entry, entry");
 
   for (const el of entryEls) {
@@ -196,7 +213,7 @@ export function parseFeedLenient(xml: string): FallbackFeed | null {
     const hasRss = body.querySelector("rss, channel, item");
     const hasAtom = body.querySelector("feed, entry");
 
-    let items: FallbackFeedItem[];
+    let items: Array<FallbackFeedItem>;
 
     if (hasRss && !hasAtom) {
       items = parseRssItems(body);
@@ -211,7 +228,9 @@ export function parseFeedLenient(xml: string): FallbackFeed | null {
       return null;
     }
 
-    if (items.length === 0) return null;
+    if (items.length === 0) {
+      return null;
+    }
 
     const title =
       text(body, "channel > title") ?? text(body, "feed > title") ?? null;
@@ -236,6 +255,6 @@ function stripHtml(html: string): string {
 
     return document.body.textContent?.trim() ?? "";
   } catch {
-    return html.replace(/<[^>]*>/g, "").trim();
+    return html.replaceAll(/<[^>]*>/g, "").trim();
   }
 }

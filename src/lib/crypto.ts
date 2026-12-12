@@ -39,7 +39,7 @@ export function encodeContinuation(
 ): string {
   const raw = `${publishedAt}:${itemId}`;
 
-  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 export type ContinuationCursor = { publishedAt: number; itemId: string };
@@ -48,7 +48,7 @@ export type ContinuationCursor = { publishedAt: number; itemId: string };
 export function decodeContinuation(token: string): ContinuationCursor | null {
   try {
     const padded =
-      token.replace(/-/g, "+").replace(/_/g, "/") +
+      token.replaceAll("-", "+").replaceAll("_", "/") +
       "==".slice((token.length + 3) % 4 === 0 ? 4 : (token.length + 3) % 4);
 
     const raw = atob(padded);

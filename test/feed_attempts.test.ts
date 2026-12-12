@@ -16,9 +16,11 @@ import {
   items,
   subscriptions,
   users,
-  type FeedAttemptErrorClass,
-  type FeedAttemptOutcome,
-  type FeedAttemptParserStatus,
+} from "../src/db/schema";
+import type {
+  FeedAttemptErrorClass,
+  FeedAttemptOutcome,
+  FeedAttemptParserStatus,
 } from "../src/db/schema";
 import type { FeedAttemptsResponse } from "../src/shared/dashboard-api";
 
@@ -228,7 +230,7 @@ describe("GET /app/api/feeds/:feedId/attempts", () => {
 
   it("derives problem and rate-limit streaks from terminal checks", async () => {
     const feedId = await seedFeed({ lastFetchedAt: 10 });
-    const t = 1000000;
+    const t = 1_000_000;
     // Newest first: error, error, skipped (ignored), error? no — streak ends
     // at the first non-error terminal check.
     await seedAttempt(feedId, { startedAt: t, status: "error" });
@@ -252,7 +254,7 @@ describe("GET /app/api/feeds/:feedId/attempts", () => {
 
   it("recovery resets the streak; successive 429s form a rate-limit streak", async () => {
     const feedId = await seedFeed({ lastFetchedAt: 10 });
-    const t = 1000000;
+    const t = 1_000_000;
     await seedAttempt(feedId, {
       startedAt: t,
       status: "rate_limited",
@@ -341,7 +343,7 @@ describe("GET /app/api/feeds/:feedId/attempts", () => {
   });
 
   it("distinguishes legacy and empty history from zero activity", async () => {
-    const legacyFeed = await seedFeed({ lastFetchedAt: 12345 });
+    const legacyFeed = await seedFeed({ lastFetchedAt: 12_345 });
     const res1 = await fetchApi(`/app/api/feeds/${legacyFeed}/attempts`);
     expect((await attemptsResponse(res1)).historyState).toBe("legacy");
 

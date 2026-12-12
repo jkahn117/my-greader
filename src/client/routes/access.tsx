@@ -89,7 +89,9 @@ export function AccessError({ status }: { status?: number }) {
 
 /** Last use is only recorded hourly, so recent use is shown as a window. */
 function lastUsedLabel(lastUsedAt: number | null, resolutionMinutes: number) {
-  if (lastUsedAt == null) return "Never";
+  if (lastUsedAt === null || lastUsedAt === undefined) {
+    return "Never";
+  }
 
   if (Date.now() - lastUsedAt < resolutionMinutes * 60_000) {
     return "Within the last hour";
@@ -176,7 +178,10 @@ function TokenResult({
       // Clipboard API unavailable/denied — select the text for manual copy.
       const range = document.createRange();
 
-      if (codeRef.current) range.selectNodeContents(codeRef.current);
+      if (codeRef.current) {
+        range.selectNodeContents(codeRef.current);
+      }
+
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
       setCopyState("failed");
@@ -249,8 +254,8 @@ function CreateTokenForm({
       });
 
       onCreated(res.rawToken);
-    } catch (err) {
-      const status = err instanceof ApiError ? err.status : undefined;
+    } catch (error_) {
+      const status = error_ instanceof ApiError ? error_.status : undefined;
       setError(
         status === 400
           ? "Enter a token name (1–100 characters)."
@@ -343,11 +348,11 @@ function TokenRow({
     try {
       await apiDelete(`/app/api/tokens/${token.id}`);
       onRevoked(token);
-    } catch (err) {
+    } catch (error) {
       onRevoked(
         token,
         `Revoking “${token.name}” failed` +
-          `${err instanceof ApiError ? ` (${err.status})` : ""}.`,
+          `${error instanceof ApiError ? ` (${error.status})` : ""}.`,
       );
       // Restore focus after React remounts the Revoke control.
       restoreFocusOnClose.current = true;
@@ -357,7 +362,7 @@ function TokenRow({
     }
   }
 
-  const revoked = token.revokedAt != null;
+  const revoked = token.revokedAt !== null && token.revokedAt !== undefined;
 
   return (
     <TableRow className="border-border hover:bg-transparent">

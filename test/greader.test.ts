@@ -8,7 +8,8 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as v from "valibot";
+import { array, number, object, optional, parse, string } from "valibot";
+import type { GenericSchema, InferOutput } from "valibot";
 import worker from "../src/index";
 import { getDb } from "../src/lib/db";
 import {
@@ -30,72 +31,72 @@ const OTHER_TOKEN = "other-hardcoded-token";
 
 const BASE = "http://localhost";
 
-const userInfoSchema = v.object({
-  userId: v.string(),
-  userEmail: v.string(),
-  userProfileId: v.string(),
+const userInfoSchema = object({
+  userId: string(),
+  userEmail: string(),
+  userProfileId: string(),
 });
 
-const categorySchema = v.object({
-  id: v.string(),
-  label: v.optional(v.string()),
+const categorySchema = object({
+  id: string(),
+  label: optional(string()),
 });
 
-const subscriptionSchema = v.object({
-  id: v.string(),
-  title: v.string(),
-  htmlUrl: v.string(),
-  url: v.string(),
-  categories: v.array(categorySchema),
+const subscriptionSchema = object({
+  id: string(),
+  title: string(),
+  htmlUrl: string(),
+  url: string(),
+  categories: array(categorySchema),
 });
 
-const subscriptionListSchema = v.object({
-  subscriptions: v.array(subscriptionSchema),
+const subscriptionListSchema = object({
+  subscriptions: array(subscriptionSchema),
 });
 
-const streamItemSchema = v.object({
-  id: v.string(),
-  title: v.string(),
-  summary: v.object({ content: v.string() }),
-  origin: v.object({
-    streamId: v.string(),
-    title: v.string(),
-    htmlUrl: v.string(),
+const streamItemSchema = object({
+  id: string(),
+  title: string(),
+  summary: object({ content: string() }),
+  origin: object({
+    streamId: string(),
+    title: string(),
+    htmlUrl: string(),
   }),
-  categories: v.array(v.string()),
+  categories: array(string()),
 });
 
-const streamContentsSchema = v.object({
-  items: v.array(streamItemSchema),
-  continuation: v.optional(v.string()),
+const streamContentsSchema = object({
+  items: array(streamItemSchema),
+  continuation: optional(string()),
 });
 
-const itemRefsSchema = v.object({
-  itemRefs: v.array(
-    v.object({
-      id: v.string(),
-      timestampUsec: v.string(),
+const itemRefsSchema = object({
+  itemRefs: array(
+    object({
+      id: string(),
+      timestampUsec: string(),
     }),
   ),
-  continuation: v.optional(v.string()),
+  continuation: optional(string()),
 });
 
-const tagListSchema = v.object({
-  tags: v.array(v.object({ id: v.string() })),
+const tagListSchema = object({
+  tags: array(object({ id: string() })),
 });
 
-const quickaddSchema = v.object({
-  numResults: v.number(),
-  query: v.string(),
-  streamId: v.string(),
+const quickaddSchema = object({
+  numResults: number(),
+  query: string(),
+  streamId: string(),
 });
 
 /** Parses an HTTP response against the GReader wire contract used by the test. */
-async function parseJson<TSchema extends v.GenericSchema>(
+async function parseJson<TSchema extends GenericSchema>(
   response: Response,
   schema: TSchema,
-): Promise<v.InferOutput<TSchema>> {
-  return v.parse(schema, await response.json());
+): Promise<InferOutput<TSchema>> {
+  return parse(schema, await response.json());
 }
 
 async function fetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -476,7 +477,7 @@ describe("stream/contents", () => {
 
         const emittedLogs = log.mock.calls.flat().join("\n");
         expect(emittedLogs).toContain(`stream/${endpoint}`);
-        expect(emittedLogs).toContain("\"message\":\"GET /*\"");
+        expect(emittedLogs).toContain('"message":"GET /*"');
         expect(emittedLogs).not.toContain("continuationSecret73");
         expect(emittedLogs).not.toContain("queryTokenSecret73");
         expect(emittedLogs).not.toContain("reading-list");
@@ -1056,7 +1057,7 @@ describe("mark-all-as-read", () => {
       },
       body: formBody({
         s: "user/-/state/com.google/reading-list",
-        ts: String((now - 5_000) * 1000),
+        ts: String((now - 5000) * 1000),
       }),
     });
 
@@ -1186,7 +1187,7 @@ describe("stream continuation", () => {
       title: "Feed",
       itemGuid: "https://example.com/a1",
       itemTitle: "Newest",
-      publishedAt: 3_000,
+      publishedAt: 3000,
     });
 
     await subscribeUser("dev-user-id", feedId);
@@ -1199,8 +1200,8 @@ describe("stream continuation", () => {
         title: "Middle",
         url: "https://example.com/a2",
         content: "<p>2</p>",
-        publishedAt: 2_000,
-        fetchedAt: 2_000,
+        publishedAt: 2000,
+        fetchedAt: 2000,
       },
       {
         id: await deriveItemId("https://example.com/a3"),
@@ -1208,8 +1209,8 @@ describe("stream continuation", () => {
         title: "Oldest",
         url: "https://example.com/a3",
         content: "<p>3</p>",
-        publishedAt: 1_000,
-        fetchedAt: 1_000,
+        publishedAt: 1000,
+        fetchedAt: 1000,
       },
     ]);
 
@@ -1258,7 +1259,7 @@ describe("stream continuation", () => {
       fetchedAt: publishedAt,
     });
 
-    const titles: string[] = [];
+    const titles: Array<string> = [];
     let cursor: string | undefined;
 
     for (let i = 0; i < 3; i++) {
@@ -1267,7 +1268,9 @@ describe("stream continuation", () => {
         n: "1",
       });
 
-      if (cursor) qs.set("c", cursor);
+      if (cursor) {
+        qs.set("c", cursor);
+      }
 
       const res = await fetch(`/reader/api/0/stream/contents?${qs}`, {
         headers: authHeaders(),
@@ -1278,7 +1281,9 @@ describe("stream continuation", () => {
       titles.push(...body.items.map((item) => item.title));
       cursor = body.continuation;
 
-      if (!cursor) break;
+      if (!cursor) {
+        break;
+      }
     }
 
     expect(titles.sort()).toEqual(["Same-1", "Same-2"]);
@@ -1308,13 +1313,15 @@ describe("stream continuation", () => {
       fetchedAt: publishedAt,
     });
 
-    const ids: string[] = [];
+    const ids: Array<string> = [];
     let cursor: string | undefined;
 
     do {
       const query = new URLSearchParams({ n: "1" });
 
-      if (cursor) query.set("c", cursor);
+      if (cursor) {
+        query.set("c", cursor);
+      }
 
       const res = await fetch(`/reader/api/0/stream/items/ids?${query}`, {
         headers: authHeaders(),

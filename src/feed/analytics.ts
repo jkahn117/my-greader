@@ -34,21 +34,21 @@ export interface ArticleTrendRow {
 }
 
 export interface AnalyticsData {
-  feedVelocity: FeedVelocityRow[];
-  fetchPerf: FetchPerfRow[];
-  errorRates: ErrorRateRow[];
-  trend30d: ArticleTrendRow[];
+  feedVelocity: Array<FeedVelocityRow>;
+  fetchPerf: Array<FetchPerfRow>;
+  errorRates: Array<ErrorRateRow>;
+  trend30d: Array<ArticleTrendRow>;
 }
 
 export interface AnalyticsReader {
   queryAll(
-    feedActivity: { feedId: string; title: string }[],
+    feedActivity: Array<{ feedId: string; title: string }>,
   ): Promise<AnalyticsData>;
 }
 
 interface AeSqlResult {
-  data: Record<string, string | number | null>[];
-  meta: { name: string; type: string }[];
+  data: Array<Record<string, string | number | null>>;
+  meta: Array<{ name: string; type: string }>;
 }
 
 export function createAnalyticsReader(params: {
@@ -59,7 +59,9 @@ export function createAnalyticsReader(params: {
   const { accountId, apiToken, enabled } = params;
 
   async function query(sql: string): Promise<AeSqlResult> {
-    if (!enabled) return { data: [], meta: [] };
+    if (!enabled) {
+      return { data: [], meta: [] };
+    }
 
     const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/analytics_engine/sql`;
 
@@ -71,7 +73,10 @@ export function createAnalyticsReader(params: {
       });
 
       if (!res.ok) {
-        if (res.status === 404) return { data: [], meta: [] };
+        if (res.status === 404) {
+          return { data: [], meta: [] };
+        }
+
         throw new Error(
           `AE SQL query failed (${res.status}): ${await res.text().catch(() => res.statusText)}`,
         );
@@ -93,7 +98,7 @@ export function createAnalyticsReader(params: {
   return { queryAll };
 
   async function queryAll(
-    feedActivity: { feedId: string; title: string }[],
+    feedActivity: Array<{ feedId: string; title: string }>,
   ): Promise<AnalyticsData> {
     const feedTitleMap = new Map(feedActivity.map((f) => [f.feedId, f.title]));
 
@@ -142,7 +147,7 @@ export function createAnalyticsReader(params: {
       ),
     ]);
 
-    const feedVelocity: FeedVelocityRow[] = (velocityRaw.data ?? []).map(
+    const feedVelocity: Array<FeedVelocityRow> = (velocityRaw.data ?? []).map(
       (row) => ({
         feedId: String(row.feedId ?? ""),
         title: resolveTitle(feedTitleMap, String(row.feedId ?? "")),
@@ -151,7 +156,7 @@ export function createAnalyticsReader(params: {
       }),
     );
 
-    const fetchPerf: FetchPerfRow[] = (perfRaw.data ?? []).map((row) => ({
+    const fetchPerf: Array<FetchPerfRow> = (perfRaw.data ?? []).map((row) => ({
       feedId: String(row.feedId ?? ""),
       title: resolveTitle(feedTitleMap, String(row.feedId ?? "")),
       samples: Number(row.samples ?? 0),
@@ -159,16 +164,20 @@ export function createAnalyticsReader(params: {
       maxMs: Number(row.max_ms ?? 0),
     }));
 
-    const errorRates: ErrorRateRow[] = (errorRaw.data ?? []).map((row) => ({
-      httpStatus: String(row.httpStatus ?? "?"),
-      occurrences: Number(row.occurrences ?? 0),
-      affectedFeeds: Number(row.affected_feeds ?? 0),
-    }));
+    const errorRates: Array<ErrorRateRow> = (errorRaw.data ?? []).map(
+      (row) => ({
+        httpStatus: String(row.httpStatus ?? "?"),
+        occurrences: Number(row.occurrences ?? 0),
+        affectedFeeds: Number(row.affected_feeds ?? 0),
+      }),
+    );
 
-    const trend30d: ArticleTrendRow[] = (trendRaw.data ?? []).map((row) => ({
-      day: String(row.day ?? "").slice(0, 10),
-      newArticles: Number(row.new_articles ?? 0),
-    }));
+    const trend30d: Array<ArticleTrendRow> = (trendRaw.data ?? []).map(
+      (row) => ({
+        day: String(row.day ?? "").slice(0, 10),
+        newArticles: Number(row.new_articles ?? 0),
+      }),
+    );
 
     return { feedVelocity, fetchPerf, errorRates, trend30d };
   }

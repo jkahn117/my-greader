@@ -19,7 +19,7 @@ import {
 const BASE = "http://localhost";
 
 type AttemptsPage = {
-  attempts: { id: string }[];
+  attempts: Array<{ id: string }>;
   nextCursor: string | null;
 };
 

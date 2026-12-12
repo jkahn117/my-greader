@@ -20,8 +20,8 @@ import {
   itemState,
   subscriptions,
   users,
-  type FeedAttemptOutcome,
 } from "../src/db/schema";
+import type { FeedAttemptOutcome } from "../src/db/schema";
 import type {
   FeedsResponse,
   ImportResponse,
@@ -80,15 +80,21 @@ async function seedFeedAndSub(opts: {
           ? "automatic_permanent"
           : opts.deactivatedReason,
     pollStateOrigin:
-      opts.deactivatedAt != null && opts.deactivatedReason == null
+      opts.deactivatedAt !== null &&
+      opts.deactivatedAt !== undefined &&
+      (opts.deactivatedReason === null || opts.deactivatedReason === undefined)
         ? "legacy_uncertain"
         : "explicit",
     consecutiveErrors: opts.consecutiveErrors ?? 0,
     lastSuccessfulPollAt: opts.lastSuccessfulAt ?? null,
     initialBackloadCompletedAt:
-      opts.lastSuccessfulAt == null ? null : opts.lastSuccessfulAt,
+      opts.lastSuccessfulAt === null || opts.lastSuccessfulAt === undefined
+        ? null
+        : opts.lastSuccessfulAt,
     nextPollAt:
-      opts.lastFetchedAt == null ? null : opts.lastFetchedAt + 240 * 60 * 1000,
+      opts.lastFetchedAt === null || opts.lastFetchedAt === undefined
+        ? null
+        : opts.lastFetchedAt + 240 * 60 * 1000,
     checkIntervalMinutes: 240,
   });
   await db.insert(subscriptions).values({
@@ -98,7 +104,12 @@ async function seedFeedAndSub(opts: {
     folder: opts.folder ?? null,
   });
 
-  if (opts.lastStatus != null && opts.lastFetchedAt != null) {
+  if (
+    opts.lastStatus !== null &&
+    opts.lastStatus !== undefined &&
+    opts.lastFetchedAt !== null &&
+    opts.lastFetchedAt !== undefined
+  ) {
     const cycleRunId = `cycle-${feedId}`;
     await db.insert(cycleRuns).values({
       id: cycleRunId,
@@ -144,10 +155,9 @@ afterEach(() => {
 });
 
 describe("GET /app/api/feeds", () => {
-  const projectedStatuses = ["rate_limited", "error"] satisfies readonly (
-    | "rate_limited"
-    | "error"
-  )[];
+  const projectedStatuses = ["rate_limited", "error"] satisfies ReadonlyArray<
+    "rate_limited" | "error"
+  >;
 
   it.each(projectedStatuses)(
     "keeps %s detail and control projections consistent with list",

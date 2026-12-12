@@ -1,17 +1,13 @@
-import {
-  WorkflowEntrypoint,
-  WorkflowEvent,
-  WorkflowStep,
-} from "cloudflare:workers";
+import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import { WorkflowEntrypoint } from "cloudflare:workers";
 import { logger } from "../lib/logger";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createMetrics, ParseStatus } from "../lib/metrics";
-import {
-  createFeedPoller,
-  createPollingCycleManager,
-  type FeedTransport,
-  type PollObserver,
-  type PollTriggerReason,
+import { createFeedPoller, createPollingCycleManager } from "../feed/poll";
+import type {
+  FeedTransport,
+  PollObserver,
+  PollTriggerReason,
 } from "../feed/poll";
 
 type Params = { triggerReason: PollTriggerReason };
@@ -61,11 +57,15 @@ type RpcBinding = D1Database | AnalyticsEngineDataset;
 function rpcDisposer(binding: RpcBinding): Disposable {
   return {
     [Symbol.dispose]() {
-      if (!(Symbol.dispose in binding)) return;
+      if (!(Symbol.dispose in binding)) {
+        return;
+      }
 
       const dispose = binding[Symbol.dispose];
 
-      if (dispose instanceof Function) dispose.call(binding);
+      if (dispose instanceof Function) {
+        dispose.call(binding);
+      }
     },
   };
 }
@@ -124,9 +124,9 @@ export async function runFeedPollingWorkflow(
       event.payload.triggerReason,
       event.instanceId,
     );
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    const stack = err instanceof Error ? err.stack : undefined;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const stack = error instanceof Error ? error.stack : undefined;
     logger.error("feed polling workflow failed", {
       error: errorMessage,
       stack,
@@ -147,7 +147,7 @@ export async function runFeedPollingWorkflow(
       // Do not mask the domain or infrastructure failure with metrics delivery.
     }
 
-    throw err;
+    throw error;
   }
 }
 
@@ -174,12 +174,12 @@ async function pollWorkflow(
         const cycles = createPollingCycleManager(d1, () => Date.now());
 
         return await cycles.begin(cycleRunId, triggerReason);
-      } catch (err) {
+      } catch (error) {
         logger.error("get-due-feeds step failed", {
-          error: err instanceof Error ? err.message : String(err),
-          stack: err instanceof Error ? err.stack : undefined,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
         });
-        throw err;
+        throw error;
       }
     },
   );
@@ -222,7 +222,7 @@ async function pollWorkflow(
           get(url, headers) {
             return fetch(url, {
               headers,
-              signal: AbortSignal.timeout(15000),
+              signal: AbortSignal.timeout(15_000),
             });
           },
         };
@@ -290,10 +290,10 @@ async function pollWorkflow(
 
         try {
           await metrics.flush();
-        } catch (err) {
+        } catch (error) {
           logger.warn("Feed metrics delivery failed", {
             cycleRunId,
-            error: err instanceof Error ? err.message : String(err),
+            error: error instanceof Error ? error.message : String(error),
           });
         }
 
@@ -302,15 +302,17 @@ async function pollWorkflow(
             result.status === "rejected",
         );
 
-        if (rejected) throw rejected.reason;
-      } catch (err) {
+        if (rejected) {
+          throw rejected.reason;
+        }
+      } catch (error) {
         logger.error(`fetch-batch-${batchIndex} step failed`, {
           batchIndex,
           batchSize: batch.length,
-          error: err instanceof Error ? err.message : String(err),
-          stack: err instanceof Error ? err.stack : undefined,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
         });
-        throw err;
+        throw error;
       }
     });
   }
@@ -349,20 +351,20 @@ async function pollWorkflow(
 
       try {
         await metrics.flush();
-      } catch (err) {
+      } catch (error) {
         logger.warn("Cycle metrics delivery failed", {
           cycleRunId,
-          error: err instanceof Error ? err.message : String(err),
+          error: error instanceof Error ? error.message : String(error),
         });
       }
 
       return summary;
-    } catch (err) {
+    } catch (error) {
       logger.error("record-cycle step failed", {
-        error: err instanceof Error ? err.message : String(err),
-        stack: err instanceof Error ? err.stack : undefined,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
       });
-      throw err;
+      throw error;
     }
   });
 

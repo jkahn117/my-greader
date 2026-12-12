@@ -17,12 +17,16 @@ export async function tokenMiddleware(c: TokenContext, next: Next) {
     ? auth.slice("GoogleLogin auth=".length).trim()
     : null;
 
-  if (!raw) return c.text("Unauthorized", 401);
+  if (!raw) {
+    return c.text("Unauthorized", 401);
+  }
 
   const tokenLifecycle = createApiTokenLifecycle(c.env.DB);
   const tokenRow = await tokenLifecycle.findActive(raw);
 
-  if (!tokenRow) return c.text("Unauthorized", 401);
+  if (!tokenRow) {
+    return c.text("Unauthorized", 401);
+  }
 
   await tokenLifecycle.recordUsage(tokenRow);
 

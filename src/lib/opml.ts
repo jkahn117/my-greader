@@ -20,7 +20,7 @@ interface OutlineAttrs {
 }
 
 interface OutlineNode extends OutlineAttrs {
-  outline?: OutlineNode | OutlineNode[];
+  outline?: OutlineNode | Array<OutlineNode>;
 }
 
 // ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ interface OutlineNode extends OutlineAttrs {
  * - Outlines missing `xmlUrl` are treated as folders, not feeds.
  * - Malformed XML or empty body returns an empty array (no throw).
  */
-export function parseOpml(xml: string): ParsedFeed[] {
+export function parseOpml(xml: string): Array<ParsedFeed> {
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "@_",
@@ -43,7 +43,7 @@ export function parseOpml(xml: string): ParsedFeed[] {
     isArray: (name: string) => name === "outline",
   });
 
-  let doc: { opml?: { body?: { outline?: OutlineNode[] } } };
+  let doc: { opml?: { body?: { outline?: Array<OutlineNode> } } };
 
   try {
     // SAFETY: The parser configuration preserves attributes and normalizes every outline collection to an array.
@@ -54,9 +54,11 @@ export function parseOpml(xml: string): ParsedFeed[] {
 
   const outlines = doc?.opml?.body?.outline;
 
-  if (!outlines || outlines.length === 0) return [];
+  if (!outlines || outlines.length === 0) {
+    return [];
+  }
 
-  const feeds: ParsedFeed[] = [];
+  const feeds: Array<ParsedFeed> = [];
 
   for (const node of outlines) {
     walkOutline(node, null, feeds);
@@ -72,7 +74,7 @@ export function parseOpml(xml: string): ParsedFeed[] {
 function walkOutline(
   node: OutlineNode,
   folder: string | null,
-  feeds: ParsedFeed[],
+  feeds: Array<ParsedFeed>,
 ) {
   const xmlUrl = node["@_xmlUrl"]?.trim();
 
@@ -97,8 +99,10 @@ function walkOutline(
   }
 }
 
-function toArray<T>(val: T | T[] | undefined): T[] {
-  if (val === undefined || val === null) return [];
+function toArray<T>(val: T | Array<T> | undefined): Array<T> {
+  if (val === undefined || val === null) {
+    return [];
+  }
 
   return Array.isArray(val) ? val : [val];
 }

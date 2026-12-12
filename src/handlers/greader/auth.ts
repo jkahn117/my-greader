@@ -1,5 +1,13 @@
 import { Hono } from "hono";
-import * as v from "valibot";
+import {
+  email,
+  minLength,
+  object,
+  optional,
+  pipe,
+  safeParse,
+  string,
+} from "valibot";
 import { createApiTokenLifecycle } from "../../domain/tokens";
 import { createLogger } from "../../lib/logger";
 import type { Variables } from "./helpers";
@@ -13,10 +21,10 @@ const auth = new Hono<{ Bindings: Env; Variables: Variables }>();
 // and returns the same token as the Auth value — clients reuse it as the
 // Authorization header on all subsequent requests.
 
-export const clientLoginSchema = v.object({
-  Email: v.pipe(v.string(), v.email()),
-  Passwd: v.pipe(v.string(), v.minLength(1)),
-  service: v.optional(v.string()),
+export const clientLoginSchema = object({
+  Email: pipe(string(), email()),
+  Passwd: pipe(string(), minLength(1)),
+  service: optional(string()),
 });
 
 auth.post("/accounts/ClientLogin", async (c) => {
@@ -48,7 +56,7 @@ auth.post("/accounts/ClientLogin", async (c) => {
   }
 
   const body = await c.req.parseBody();
-  const parsed = v.safeParse(clientLoginSchema, body);
+  const parsed = safeParse(clientLoginSchema, body);
 
   if (!parsed.success) {
     logger.warn("ClientLogin bad request", { errors: parsed.issues });

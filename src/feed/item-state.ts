@@ -19,9 +19,9 @@ export interface UpdatedItem {
 export interface ItemStateModule {
   update(params: {
     userId: string;
-    itemIds: string[];
+    itemIds: Array<string>;
     changes: ItemStateUpdate;
-  }): Promise<UpdatedItem[]>;
+  }): Promise<Array<UpdatedItem>>;
   markAllRead(params: {
     userId: string;
     scope: StreamScope;
@@ -36,14 +36,16 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
   /** Filters requested Items through the User's Subscriptions before changing state. */
   async function update(params: {
     userId: string;
-    itemIds: string[];
+    itemIds: Array<string>;
     changes: ItemStateUpdate;
-  }): Promise<UpdatedItem[]> {
+  }): Promise<Array<UpdatedItem>> {
     const itemIds = [...new Set(params.itemIds)];
 
-    if (itemIds.length === 0) return [];
+    if (itemIds.length === 0) {
+      return [];
+    }
 
-    const eligible: UpdatedItem[] = [];
+    const eligible: Array<UpdatedItem> = [];
 
     for (
       let offset = 0;
@@ -67,20 +69,26 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
       eligible.push(...rows);
     }
 
-    if (eligible.length === 0) return [];
+    if (eligible.length === 0) {
+      return [];
+    }
 
-    const setClauses: string[] = [];
+    const setClauses: Array<string> = [];
 
     if (params.changes.isRead !== undefined) {
-      setClauses.push("is_read = excluded.is_read");
-      setClauses.push("read_at = excluded.read_at");
+      setClauses.push(
+        "is_read = excluded.is_read",
+        "read_at = excluded.read_at",
+      );
     }
 
     if (params.changes.isStarred !== undefined) {
       setClauses.push("is_starred = excluded.is_starred");
     }
 
-    if (setClauses.length === 0) return [];
+    if (setClauses.length === 0) {
+      return [];
+    }
 
     const isRead = params.changes.isRead === true ? 1 : 0;
     const isStarred = params.changes.isStarred === true ? 1 : 0;
@@ -116,9 +124,9 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
       return 0;
     }
 
-    const scopeClauses: string[] = [];
+    const scopeClauses: Array<string> = [];
 
-    const bindings: (string | number | null)[] = [
+    const bindings: Array<string | number | null> = [
       params.userId,
       Date.now(),
       params.userId,
@@ -129,10 +137,10 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
       scopeClauses.push(
         "i.feed_id IN (SELECT id FROM feeds WHERE id = ? OR feed_url = ?)",
       );
-      bindings.push(params.scope.value!, params.scope.value!);
+      bindings.push(params.scope.value, params.scope.value);
     } else if (params.scope.type === "folder") {
       scopeClauses.push("sub.folder = ?");
-      bindings.push(params.scope.value!);
+      bindings.push(params.scope.value);
     }
 
     if (params.before !== null) {

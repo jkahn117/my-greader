@@ -36,9 +36,13 @@ export type ItemRow = {
 export function toGReaderItem(r: ItemRow) {
   const categories = ["user/-/state/com.google/reading-list"];
 
-  if (r.isRead) categories.push("user/-/state/com.google/read");
+  if (r.isRead) {
+    categories.push("user/-/state/com.google/read");
+  }
 
-  if (r.isStarred) categories.push("user/-/state/com.google/starred");
+  if (r.isStarred) {
+    categories.push("user/-/state/com.google/starred");
+  }
 
   const publishedSec = r.item.publishedAt
     ? Math.floor(r.item.publishedAt / 1000)
@@ -71,7 +75,7 @@ export interface ScopeParams {
 }
 
 export interface PageResult {
-  page: ItemRow[];
+  page: Array<ItemRow>;
   hasMore: boolean;
   continuation?: string;
 }
@@ -82,14 +86,17 @@ export interface ItemIdRow {
 }
 
 export interface IdPageResult {
-  page: ItemIdRow[];
+  page: Array<ItemIdRow>;
   continuation?: string;
 }
 
 export interface StreamModule {
   queryPage(params: ScopeParams & { limit: number }): Promise<PageResult>;
   queryIdPage(params: ScopeParams & { limit: number }): Promise<IdPageResult>;
-  queryByIds(params: { ids: string[]; userId: string }): Promise<ItemRow[]>;
+  queryByIds(params: {
+    ids: Array<string>;
+    userId: string;
+  }): Promise<Array<ItemRow>>;
 }
 
 // Returns a stream query module backed by D1.  All queries filter
@@ -110,9 +117,11 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
   }
 
   /** Builds private query conditions from a User-scoped Stream request. */
-  async function resolveScope(params: ScopeParams): Promise<SQL<unknown>[]> {
+  async function resolveScope(
+    params: ScopeParams,
+  ): Promise<Array<SQL<unknown>>> {
     const { scope, userId, excludeRead, newerThan, cursor } = params;
-    const conditions: SQL<unknown>[] = [eq(subscriptions.userId, userId)];
+    const conditions: Array<SQL<unknown>> = [eq(subscriptions.userId, userId)];
 
     if (scope.type === "feed") {
       const feed = await resolveFeedRef(scope.value!);
@@ -143,7 +152,9 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
           ),
         );
 
-        if (beforeCursor) conditions.push(beforeCursor);
+        if (beforeCursor) {
+          conditions.push(beforeCursor);
+        }
       } else {
         conditions.push(lt(items.publishedAt, cursor.publishedAt));
       }
@@ -159,7 +170,7 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
     const { userId, limit } = params;
     const conditions = await resolveScope(params);
 
-    const rows: ItemRow[] = await d
+    const rows: Array<ItemRow> = await d
       .select({
         item: items,
         feedId: feeds.id,
@@ -190,7 +201,9 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
 
     const result: PageResult = { page, hasMore };
 
-    if (continuation) result.continuation = continuation;
+    if (continuation) {
+      result.continuation = continuation;
+    }
 
     return result;
   }
@@ -236,15 +249,17 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
 
   /** Looks up requested Items in bounded batches while enforcing Subscriptions. */
   async function queryByIds(params: {
-    ids: string[];
+    ids: Array<string>;
     userId: string;
-  }): Promise<ItemRow[]> {
+  }): Promise<Array<ItemRow>> {
     const { userId } = params;
     const ids = [...new Set(params.ids)];
 
-    if (ids.length === 0) return [];
+    if (ids.length === 0) {
+      return [];
+    }
 
-    const rows: ItemRow[] = [];
+    const rows: Array<ItemRow> = [];
     // D1 allows 100 bound parameters per query; leave room for fixed predicates.
     const batchSize = 90;
 

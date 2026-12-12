@@ -7,7 +7,7 @@ import { beforeAll } from "vitest";
 
 beforeAll(async () => {
   // TEST_MIGRATIONS is injected by vitest.config.ts as a JSON-stringified array
-  const migrations: D1Migration[] = JSON.parse(env.TEST_MIGRATIONS);
+  const migrations: Array<D1Migration> = JSON.parse(env.TEST_MIGRATIONS);
 
   await applyD1Migrations(env.DB, migrations);
 });

@@ -1,50 +1,63 @@
 import type { Context, Next } from "hono";
-import * as v from "valibot";
+import {
+  array,
+  check,
+  finite,
+  integer,
+  literal,
+  minLength,
+  number,
+  object,
+  optional,
+  parse,
+  pipe,
+  string,
+  union,
+} from "valibot";
+import type { InferOutput } from "valibot";
 import { getDb } from "../lib/db";
 import { users } from "../db/schema";
-import { createLogger, Logger } from "../lib/logger";
+import type { Logger } from "../lib/logger";
+import { createLogger } from "../lib/logger";
 import type { Variables } from "../types/context";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-const nonEmptyString = v.pipe(
-  v.string(),
-  v.check((value) => value.trim().length > 0),
+const nonEmptyString = pipe(
+  string(),
+  check((value) => value.trim().length > 0),
 );
 
-const numericDate = v.pipe(v.number(), v.finite(), v.integer());
+const numericDate = pipe(number(), finite(), integer());
 
-const jwtHeaderSchema = v.object({
-  alg: v.literal("RS256"),
+const jwtHeaderSchema = object({
+  alg: literal("RS256"),
   kid: nonEmptyString,
 });
 
-const accessClaims = v.object({
+const accessClaims = object({
   iss: nonEmptyString,
   sub: nonEmptyString,
-  aud: v.union([
-    nonEmptyString,
-    v.pipe(v.array(nonEmptyString), v.minLength(1)),
-  ]),
+  aud: union([nonEmptyString, pipe(array(nonEmptyString), minLength(1))]),
   email: nonEmptyString,
   iat: numericDate,
   exp: numericDate,
 });
 
-type AccessJwtPayload = v.InferOutput<typeof accessClaims>;
+type AccessJwtPayload = InferOutput<typeof accessClaims>;
 
-const jwksSchema = v.object({
-  keys: v.array(
-    v.object({
+const jwksSchema = object({
+  keys: array(
+    object({
       kid: nonEmptyString,
-      kty: v.literal("RSA"),
+      kty: literal("RSA"),
       n: nonEmptyString,
       e: nonEmptyString,
-      alg: v.optional(v.literal("RS256")),
-      use: v.optional(v.literal("sig")),
-      key_ops: v.optional(v.array(v.literal("verify"))),
+      alg: optional(literal("RS256")),
+      use: optional(literal("sig")),
+      key_ops: optional(array(literal("verify"))),
     }),
   ),
 });
@@ -61,7 +74,7 @@ export const DEV_USER_EMAIL = "dev@localhost";
 // In-memory cache for JWKS to persist for lifetime of isolate
 let jwksCache: {
   issuer: string;
-  jwks: v.InferOutput<typeof jwksSchema>;
+  jwks: InferOutput<typeof jwksSchema>;
   cachedAt: number;
 } | null = null;
 
@@ -154,12 +167,12 @@ async function verifyAccessJwt(
 
   const [headerB64, payloadB64, sigB64] = parts;
 
-  let header: v.InferOutput<typeof jwtHeaderSchema>;
+  let header: InferOutput<typeof jwtHeaderSchema>;
   let payload: AccessJwtPayload;
 
   try {
-    header = v.parse(jwtHeaderSchema, JSON.parse(b64urlToUtf8(headerB64)));
-    payload = v.parse(accessClaims, JSON.parse(b64urlToUtf8(payloadB64)));
+    header = parse(jwtHeaderSchema, JSON.parse(b64urlToUtf8(headerB64)));
+    payload = parse(accessClaims, JSON.parse(b64urlToUtf8(payloadB64)));
   } catch {
     logger.warn("failed to decode JWT segments");
 
@@ -192,14 +205,19 @@ async function verifyAccessJwt(
   const usedCache = hasFreshJwks(issuer);
   let jwks = await fetchJwks(issuer, logger);
 
-  if (!jwks) return null;
+  if (!jwks) {
+    return null;
+  }
 
   let jwk = jwks.keys.find((k) => k.kid === header.kid);
 
   if (!jwk && usedCache) {
     jwks = await fetchJwks(issuer, logger, true);
 
-    if (!jwks) return null;
+    if (!jwks) {
+      return null;
+    }
+
     jwk = jwks.keys.find((k) => k.kid === header.kid);
   }
 
@@ -220,8 +238,8 @@ async function verifyAccessJwt(
       false,
       ["verify"],
     );
-  } catch (err) {
-    logger.error("failed to import JWKS public key", { err: String(err) });
+  } catch (error) {
+    logger.error("failed to import JWKS public key", { err: String(error) });
 
     return null;
   }
@@ -282,7 +300,7 @@ async function fetchJwks(
   issuer: string,
   logger: Logger,
   refresh = false,
-): Promise<v.InferOutput<typeof jwksSchema> | null> {
+): Promise<InferOutput<typeof jwksSchema> | null> {
   if (!refresh && hasFreshJwks(issuer) && jwksCache) {
     return jwksCache.jwks;
   }
@@ -298,12 +316,12 @@ async function fetchJwks(
       return null;
     }
 
-    const jwks = v.parse(jwksSchema, await res.json());
+    const jwks = parse(jwksSchema, await res.json());
     jwksCache = { issuer, jwks, cachedAt: Date.now() };
 
     return jwks;
-  } catch (err) {
-    logger.error("error fetching Access JWKS", { err: String(err) });
+  } catch (error) {
+    logger.error("error fetching Access JWKS", { err: String(error) });
 
     return null;
   }
@@ -322,7 +340,7 @@ function b64urlToBytes(b64url: string): Uint8Array<ArrayBuffer> {
     throw new Error("Invalid base64url encoding");
   }
 
-  const decoded = atob(b64url.replace(/-/g, "+").replace(/_/g, "/"));
+  const decoded = atob(b64url.replaceAll("-", "+").replaceAll("_", "/"));
   const bytes = new Uint8Array(decoded.length);
 
   for (let index = 0; index < decoded.length; index++) {

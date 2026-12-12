@@ -64,7 +64,12 @@ async function purgeRetention(
   env: Pick<CronEnv, "DB" | "ITEM_RETENTION_DAYS">,
 ): Promise<void> {
   const logger = createLogger({ cron: "purgeRetention" });
-  const itemRetentionDays = parseInt(env.ITEM_RETENTION_DAYS ?? "30", 10);
+
+  const itemRetentionDays = Number.parseInt(
+    env.ITEM_RETENTION_DAYS ?? "30",
+    10,
+  );
+
   const retention = createRetentionManager(env.DB);
   const result = await retention.purge(itemRetentionDays);
 

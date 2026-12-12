@@ -1,33 +1,39 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import * as v from "valibot";
-import * as workerExports from "../src/index";
+import {
+  array,
+  boolean,
+  number,
+  object,
+  optional,
+  parse,
+  string,
+} from "valibot";
+import { FeedPollingWorkflow } from "../src/index";
 
 // Keep assertions limited to configuration that controls dispatch or required capabilities.
-const configuration = v.parse(
-  v.object({
-    main: v.string(),
-    triggers: v.object({ crons: v.array(v.string()) }),
-    workflows: v.array(
-      v.object({ binding: v.string(), class_name: v.string() }),
-    ),
-    d1_databases: v.array(v.object({ binding: v.string() })),
-    analytics_engine_datasets: v.array(v.object({ binding: v.string() })),
-    ratelimits: v.array(
-      v.object({
-        name: v.string(),
-        namespace_id: v.string(),
-        simple: v.object({ limit: v.number(), period: v.number() }),
+const configuration = parse(
+  object({
+    main: string(),
+    triggers: object({ crons: array(string()) }),
+    workflows: array(object({ binding: string(), class_name: string() })),
+    d1_databases: array(object({ binding: string() })),
+    analytics_engine_datasets: array(object({ binding: string() })),
+    ratelimits: array(
+      object({
+        name: string(),
+        namespace_id: string(),
+        simple: object({ limit: number(), period: number() }),
       }),
     ),
-    secrets: v.object({ required: v.array(v.string()) }),
-    observability: v.object({
-      enabled: v.boolean(),
-      redact_query_string: v.optional(v.boolean()),
-      logs: v.optional(v.object({ head_sampling_rate: v.number() })),
-      traces: v.object({
-        enabled: v.boolean(),
-        head_sampling_rate: v.optional(v.number()),
+    secrets: object({ required: array(string()) }),
+    observability: object({
+      enabled: boolean(),
+      redact_query_string: optional(boolean()),
+      logs: optional(object({ head_sampling_rate: number() })),
+      traces: object({
+        enabled: boolean(),
+        head_sampling_rate: optional(number()),
       }),
     }),
   }),
@@ -60,7 +66,7 @@ describe("consequential Worker configuration", () => {
     expect(registrations).toEqual([
       { binding: "FEED_POLLING_WORKFLOW", class_name: "FeedPollingWorkflow" },
     ]);
-    expect(workerExports.FeedPollingWorkflow).toBeTypeOf("function");
+    expect(FeedPollingWorkflow).toBeTypeOf("function");
     expect(env.FEED_POLLING_WORKFLOW.create).toBeTypeOf("function");
   });
 

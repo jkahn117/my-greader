@@ -13,8 +13,8 @@ import {
   items,
   itemState,
   subscriptions,
-  type FeedAttemptOutcome,
 } from "../db/schema";
+import type { FeedAttemptOutcome } from "../db/schema";
 import { getDb } from "../lib/db";
 import { zonedDays } from "./reading";
 
@@ -69,9 +69,9 @@ export interface ReadingDay {
 export interface OverviewPanels {
   reading: {
     windowDays: number;
-    daily: ReadingDay[];
+    daily: Array<ReadingDay>;
     total: number;
-    topFeeds: { feedId: string; title: string | null; count: number }[];
+    topFeeds: Array<{ feedId: string; title: string | null; count: number }>;
   };
   feedHealth: {
     successful: number;
@@ -87,7 +87,7 @@ export interface OverviewPanels {
     ranAt: number | null;
     checkedFeeds: number | null;
   };
-  needsAttention: AttentionItem[];
+  needsAttention: Array<AttentionItem>;
   manuallyPaused: number;
 }
 
@@ -110,7 +110,9 @@ function classifyAttention(
   row: AttentionRow,
 ): { kind: AttentionItem["kind"]; detail: string } | "paused" | null {
   if (row.deactivatedAt !== null) {
-    if (row.deactivationReason === "manual") return "paused";
+    if (row.deactivationReason === "manual") {
+      return "paused";
+    }
 
     const streak =
       row.consecutiveErrors > 0
@@ -163,20 +165,25 @@ export function createActivityReader(
 
     const latest = row[0];
 
-    if (!latest) return { state: "missing", ranAt: null, checkedFeeds: null };
+    if (!latest) {
+      return { state: "missing", ranAt: null, checkedFeeds: null };
+    }
 
-    if (latest.status === null)
+    if (latest.status === null) {
       return { state: "unknown", ranAt: latest.ranAt, checkedFeeds: null };
+    }
 
-    if (latest.status === "running")
+    if (latest.status === "running") {
       return {
         state: "running",
         ranAt: latest.ranAt,
         checkedFeeds: latest.checkedFeeds,
       };
+    }
 
-    if (latest.outcome === "empty")
+    if (latest.outcome === "empty") {
       return { state: "empty", ranAt: latest.ranAt, checkedFeeds: 0 };
+    }
 
     return {
       state: "completed",
@@ -189,7 +196,7 @@ export function createActivityReader(
    * Every subscribed feed with its persisted health facts and latest
    * recorded check outcome — the raw evidence for attention classification.
    */
-  async function attentionRows(userId: string): Promise<AttentionRow[]> {
+  async function attentionRows(userId: string): Promise<Array<AttentionRow>> {
     const latestPerFeed = db
       .select({
         feedId: feedPollAttempts.feedId,
@@ -227,7 +234,9 @@ export function createActivityReader(
     const latestRows = new Map<string, AttentionRow>();
 
     for (const row of rows) {
-      if (!latestRows.has(row.feedId)) latestRows.set(row.feedId, row);
+      if (!latestRows.has(row.feedId)) {
+        latestRows.set(row.feedId, row);
+      }
     }
 
     return [...latestRows.values()].sort((left, right) =>
@@ -236,7 +245,7 @@ export function createActivityReader(
   }
 
   /** Aggregates classified attention rows into the summary breakdown. */
-  function summarizeAttention(rows: AttentionRow[]): AttentionSummary {
+  function summarizeAttention(rows: Array<AttentionRow>): AttentionSummary {
     const summary: AttentionSummary = {
       total: 0,
       rateLimited: 0,
@@ -248,13 +257,18 @@ export function createActivityReader(
     for (const row of rows) {
       const kind = classifyAttention(row);
 
-      if (kind === "paused") summary.manuallyPaused++;
-      else if (kind !== null) {
+      if (kind === "paused") {
+        summary.manuallyPaused++;
+      } else if (kind !== null) {
         summary.total++;
 
-        if (kind.kind === "rate_limited") summary.rateLimited++;
-        else if (kind.kind === "failing") summary.failing++;
-        else summary.autoDeactivated++;
+        if (kind.kind === "rate_limited") {
+          summary.rateLimited++;
+        } else if (kind.kind === "failing") {
+          summary.failing++;
+        } else {
+          summary.autoDeactivated++;
+        }
       }
     }
 
@@ -444,7 +458,7 @@ export function createActivityReader(
       readCounts.set(day, (readCounts.get(day) ?? 0) + 1);
     }
 
-    const daily: ReadingDay[] = days.map(({ date }) => ({
+    const daily: Array<ReadingDay> = days.map(({ date }) => ({
       date,
       count: readCounts.get(date) ?? 0,
     }));
@@ -462,16 +476,25 @@ export function createActivityReader(
     const seenFeeds = new Set<string>();
 
     for (const attempt of latestAttemptRows) {
-      if (seenFeeds.has(attempt.feedId)) continue;
+      if (seenFeeds.has(attempt.feedId)) {
+        continue;
+      }
+
       seenFeeds.add(attempt.feedId);
 
-      if (attempt.completedAt === null) feedHealth.running++;
-      else if (attempt.outcome === "skipped") feedHealth.skipped++;
-      else if (attempt.outcome === "rate_limited") feedHealth.rateLimited++;
-      else if (attempt.outcome === "failed") feedHealth.failed++;
-      else if (attempt.outcome === "new_items" && attempt.newItems > 0)
+      if (attempt.completedAt === null) {
+        feedHealth.running++;
+      } else if (attempt.outcome === "skipped") {
+        feedHealth.skipped++;
+      } else if (attempt.outcome === "rate_limited") {
+        feedHealth.rateLimited++;
+      } else if (attempt.outcome === "failed") {
+        feedHealth.failed++;
+      } else if (attempt.outcome === "new_items" && attempt.newItems > 0) {
         feedHealth.successful++;
-      else feedHealth.empty++;
+      } else {
+        feedHealth.empty++;
+      }
     }
 
     feedHealth.missing = Math.max(
@@ -479,7 +502,7 @@ export function createActivityReader(
       Number(subscriptionCountRow[0]?.count ?? 0) - seenFeeds.size,
     );
 
-    const needsAttention: AttentionItem[] = [];
+    const needsAttention: Array<AttentionItem> = [];
     let manuallyPaused = 0;
 
     for (const row of attentionList) {

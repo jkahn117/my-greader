@@ -1,14 +1,19 @@
 /** Compact relative/absolute time formatting for dashboard tables. */
 
 export function formatTime(epochMs: number | null): string {
-  if (epochMs == null) return "—";
+  if (epochMs === null || epochMs === undefined) {
+    return "—";
+  }
+
   const diff = Date.now() - epochMs;
   const abs = Math.abs(diff);
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
 
-  if (abs < minute) return "just now";
+  if (abs < minute) {
+    return "just now";
+  }
 
   if (abs < hour) {
     const m = Math.round(abs / minute);
@@ -33,7 +38,10 @@ export function formatTime(epochMs: number | null): string {
  * value is never ambiguous.
  */
 export function formatDateTime(epochMs: number | null): string {
-  if (epochMs == null) return "—";
+  if (epochMs === null || epochMs === undefined) {
+    return "—";
+  }
+
   const date = new Date(epochMs);
 
   const time = date.toLocaleTimeString("en-US", {
@@ -51,15 +59,19 @@ export function formatDateTime(epochMs: number | null): string {
   tomorrow.setDate(now.getDate() + 1);
   let day: string;
 
-  if (dayKey(date) === dayKey(now)) day = "Today";
-  else if (dayKey(date) === dayKey(yesterday)) day = "Yesterday";
-  else if (dayKey(date) === dayKey(tomorrow)) day = "Tomorrow";
-  else
+  if (dayKey(date) === dayKey(now)) {
+    day = "Today";
+  } else if (dayKey(date) === dayKey(yesterday)) {
+    day = "Yesterday";
+  } else if (dayKey(date) === dayKey(tomorrow)) {
+    day = "Tomorrow";
+  } else {
     day = date.toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
       year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
     });
+  }
 
   return `${day}, ${time}`;
 }
@@ -68,11 +80,15 @@ export function formatDateTime(epochMs: number | null): string {
 export function formatInterval(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  const parts: string[] = [];
+  const parts: Array<string> = [];
 
-  if (h > 0) parts.push(`${h} hour${h === 1 ? "" : "s"}`);
+  if (h > 0) {
+    parts.push(`${h} hour${h === 1 ? "" : "s"}`);
+  }
 
-  if (m > 0 || h === 0) parts.push(`${m} minute${m === 1 ? "" : "s"}`);
+  if (m > 0 || h === 0) {
+    parts.push(`${m} minute${m === 1 ? "" : "s"}`);
+  }
 
   return parts.join(" ");
 }

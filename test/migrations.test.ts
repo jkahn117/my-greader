@@ -10,7 +10,7 @@ import {
 } from "./fixtures/legacy-data";
 
 /** Rebuilds this test file's isolated D1 database at the recorded legacy boundary. */
-async function rebuildLegacyDatabase(migrations: D1Migration[]) {
+async function rebuildLegacyDatabase(migrations: Array<D1Migration>) {
   await env.DB.exec(`
     DROP TABLE IF EXISTS item_state;
     DROP TABLE IF EXISTS api_tokens;
@@ -40,7 +40,7 @@ async function rebuildLegacyDatabase(migrations: D1Migration[]) {
 
 describe("legacy data migration", () => {
   it("preserves legacy identifiers, relationships, feed health, and token hashes", async () => {
-    const migrations: D1Migration[] = JSON.parse(env.TEST_MIGRATIONS);
+    const migrations: Array<D1Migration> = JSON.parse(env.TEST_MIGRATIONS);
 
     const additiveMigrations = await rebuildLegacyDatabase(migrations);
 

@@ -1,10 +1,14 @@
 /** @jsxImportSource react */
-import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
+import {
+  CollapsibleContent as PrimitiveContent,
+  CollapsibleTrigger as PrimitiveTrigger,
+  Root,
+} from "@radix-ui/react-collapsible";
 
-const Collapsible = CollapsiblePrimitive.Root;
+const Collapsible = Root;
 
-const CollapsibleTrigger = CollapsiblePrimitive.CollapsibleTrigger;
+const CollapsibleTrigger = PrimitiveTrigger;
 
-const CollapsibleContent = CollapsiblePrimitive.CollapsibleContent;
+const CollapsibleContent = PrimitiveContent;
 
 export { Collapsible, CollapsibleTrigger, CollapsibleContent };

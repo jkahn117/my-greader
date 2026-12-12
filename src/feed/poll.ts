@@ -9,7 +9,8 @@
  * domain events through `PollObserver` and has no Powertools imports.
  */
 import { parseFeed } from "../lib/feed-parser";
-import * as v from "valibot";
+import { nullish, safeParse, string } from "valibot";
+import type { InferInput } from "valibot";
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../lib/db";
 import { deriveItemId } from "../lib/crypto";
@@ -20,14 +21,16 @@ import {
   feedPollAttempts,
   feeds,
   subscriptions,
-  type FeedAttemptErrorClass,
-  type FeedAttemptOutcome,
-  type FeedAttemptParserStatus,
+} from "../db/schema";
+import type {
+  FeedAttemptErrorClass,
+  FeedAttemptOutcome,
+  FeedAttemptParserStatus,
 } from "../db/schema";
 
 const MAX_CONTENT_BYTES = 50 * 1024;
 
-const optionalUrlSchema = v.nullish(v.string());
+const optionalUrlSchema = nullish(string());
 
 const TRANSIENT_ERROR_THRESHOLD = 5;
 
@@ -166,7 +169,7 @@ export interface FeedPoller {
 }
 
 export type PollingCycleSelection = {
-  feeds: FeedToCheck[];
+  feeds: Array<FeedToCheck>;
   totalActiveFeeds: number;
 };
 
@@ -304,7 +307,7 @@ export function createPollingCycleManager(
       .where(eq(feedPollAttempts.cycleRunId, cycleRunId));
 
     const terminalAttempts = attempts.filter(
-      (attempt) => attempt.outcome != null,
+      (attempt) => attempt.outcome !== null && attempt.outcome !== undefined,
     );
 
     if (
@@ -427,13 +430,15 @@ export function createFeedHealth(
   }
 
   /** Reports only the attempt this transition durably cancelled, independently of delivery. */
-  function reportCancellation(results: D1Result[]): void {
+  function reportCancellation(results: Array<D1Result>): void {
     // SAFETY: Statement 0 returns the cancelled attempt's terminal evidence.
     const cancelled = results[0].results[0] as
       | FeedAttemptCompletion
       | undefined;
 
-    if (!cancelled) return;
+    if (!cancelled) {
+      return;
+    }
 
     try {
       observe?.publish({ kind: "feedAttemptCompleted", ...cancelled });
@@ -716,7 +721,10 @@ export function createFeedPoller(
       );
     }
 
-    if (durableAttempt.outcome != null) {
+    if (
+      durableAttempt.outcome !== null &&
+      durableAttempt.outcome !== undefined
+    ) {
       return resultFromAttempt(feed.id, feedTitle, {
         outcome: durableAttempt.outcome,
         newItems: durableAttempt.new_items,
@@ -728,13 +736,15 @@ export function createFeedPoller(
     const ownershipFence = durableAttempt.ownership_fence;
 
     if (
-      ownershipFence == null ||
+      ownershipFence === null ||
+      ownershipFence === undefined ||
       currentFeed?.poll_owner_attempt_id !== attempt.attemptId ||
       currentFeed.poll_fence !== ownershipFence
     ) {
       const won = await skipAttempt(
         attempt.attemptId,
-        currentFeed?.deactivated_at != null
+        currentFeed?.deactivated_at !== null &&
+          currentFeed?.deactivated_at !== undefined
           ? "Feed became ineligible after selection"
           : "Feed is owned by another Cycle Run",
       );
@@ -766,17 +776,21 @@ export function createFeedPoller(
         "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
     };
 
-    if (feed.etag) headers["If-None-Match"] = feed.etag;
+    if (feed.etag) {
+      headers["If-None-Match"] = feed.etag;
+    }
 
-    if (feed.lastModified) headers["If-Modified-Since"] = feed.lastModified;
+    if (feed.lastModified) {
+      headers["If-Modified-Since"] = feed.lastModified;
+    }
 
     let response: Response;
 
     try {
       response = await transport.get(feed.feedUrl, headers);
-    } catch (err) {
+    } catch (error) {
       const errorMessage = safeDiagnostic(
-        err instanceof Error ? err.message : String(err),
+        error instanceof Error ? error.message : String(error),
       );
 
       const won = await commitFailure(feed, attempt.attemptId, ownershipFence, {
@@ -870,7 +884,7 @@ export function createFeedPoller(
       );
 
       if (retryAfter) {
-        const seconds = parseInt(retryAfter, 10);
+        const seconds = Number.parseInt(retryAfter, 10);
 
         if (!isNaN(seconds)) {
           backoffMinutes = Math.max(Math.ceil(seconds / 60), backoffMinutes);
@@ -980,9 +994,9 @@ export function createFeedPoller(
 
     try {
       xml = await response.text();
-    } catch (err) {
+    } catch (error) {
       const errorMessage = safeDiagnostic(
-        err instanceof Error ? err.message : String(err),
+        error instanceof Error ? error.message : String(error),
       );
 
       const won = await commitFailure(feed, attempt.attemptId, ownershipFence, {
@@ -1020,9 +1034,9 @@ export function createFeedPoller(
       }
 
       parsed = parseFeed(xml);
-    } catch (e) {
+    } catch (error) {
       const parserError = safeDiagnostic(
-        e instanceof Error ? e.message : String(e),
+        error instanceof Error ? error.message : String(error),
       );
 
       const fallback = htmlDocument ? null : parseFeedLenient(xml);
@@ -1064,13 +1078,15 @@ export function createFeedPoller(
 
     const documentBaseUrl = resolveDocumentBaseUrl(xml, feed.feedUrl);
 
-    const itemRows: ItemCommitRow[] = (
+    const itemRows: Array<ItemCommitRow> = (
       await Promise.all(
         parsed.items.map(async (item) => {
           const itemUrl = resolveUrl(item.link, documentBaseUrl);
           const guid = item.guid ?? itemUrl;
 
-          if (!guid) return null;
+          if (!guid) {
+            return null;
+          }
 
           return {
             id: await deriveItemId(guid),
@@ -1112,7 +1128,10 @@ export function createFeedPoller(
       feed.lastNewItemDiscoveredAt ?? feed.initialBackloadCompletedAt;
 
     const toInsert =
-      feed.initialBackloadCompletedAt != null && backloadAnchor != null
+      feed.initialBackloadCompletedAt !== null &&
+      feed.initialBackloadCompletedAt !== undefined &&
+      backloadAnchor !== null &&
+      backloadAnchor !== undefined
         ? itemRows.filter(
             (row) => row.publishedAt >= backloadAnchor - BACKLOAD_WINDOW_MS,
           )
@@ -1320,7 +1339,7 @@ export function createFeedPoller(
       .from(feedPollAttempts)
       .where(eq(feedPollAttempts.id, attemptId));
 
-    if (rows[0]?.outcome == null) {
+    if (rows[0]?.outcome === null || rows[0]?.outcome === undefined) {
       throw new Error(
         `Logical attempt ${attemptId} did not complete because it lost ownership`,
       );
@@ -1477,15 +1496,15 @@ export function createFeedPoller(
 }
 
 /** Reports whether this runtime retry performed the terminal guarded write. */
-function didCommitTerminalAttempt(results: D1Result[]): boolean {
+function didCommitTerminalAttempt(results: Array<D1Result>): boolean {
   return (results[results.length - 1]?.meta.changes ?? 0) > 0;
 }
 
 /** Packs Item rows below D1's 2 MB bound-value limit for one atomic batch. */
-function chunkItemRows(rows: ItemCommitRow[]): string[] {
+function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
   const encoder = new TextEncoder();
-  const chunks: string[] = [];
-  let current: string[] = [];
+  const chunks: Array<string> = [];
+  let current: Array<string> = [];
   let currentBytes = 2;
 
   for (const row of rows) {
@@ -1538,7 +1557,7 @@ function resultFromAttempt(
     case "skipped":
       return { feedId, feedTitle, outcome: attempt.outcome };
     case "failed":
-      if (attempt.errorClass == null) {
+      if (attempt.errorClass === null || attempt.errorClass === undefined) {
         throw new Error(
           `Completed attempt for Feed ${feedId} lacks an error class`,
         );
@@ -1570,7 +1589,7 @@ function isHtmlDocument(document: string): boolean {
 
 /** Uses a root xml:base when present, otherwise the requested Feed URL. */
 function resolveDocumentBaseUrl(xml: string, feedUrl: string): string {
-  const withoutComments = xml.replace(/<!--[\s\S]*?-->/g, "");
+  const withoutComments = xml.replaceAll(/<!--[\s\S]*?-->/g, "");
 
   const rootAttributes =
     /<(?:[A-Za-z_][\w.-]*:)?(?:rss|feed)\b([^>]*)>/i.exec(
@@ -1586,12 +1605,14 @@ function resolveDocumentBaseUrl(xml: string, feedUrl: string): string {
 
 /** Resolves parser-provided relative links while preserving malformed values for diagnostics. */
 function resolveUrl(
-  value: v.InferInput<typeof optionalUrlSchema>,
+  value: InferInput<typeof optionalUrlSchema>,
   baseUrl: string,
 ): string | null {
-  const parsed = v.safeParse(optionalUrlSchema, value);
+  const parsed = safeParse(optionalUrlSchema, value);
 
-  if (!parsed.success || !parsed.output) return null;
+  if (!parsed.success || !parsed.output) {
+    return null;
+  }
 
   try {
     return new URL(parsed.output, baseUrl).href;
@@ -1604,7 +1625,9 @@ function resolveUrl(
 function trimContent(content: string, maxBytes: number): string {
   const encoded = new TextEncoder().encode(content);
 
-  if (encoded.length <= maxBytes) return content;
+  if (encoded.length <= maxBytes) {
+    return content;
+  }
 
   return new TextDecoder().decode(encoded.slice(0, maxBytes), { stream: true });
 }
@@ -1612,10 +1635,10 @@ function trimContent(content: string, maxBytes: number): string {
 /** Removes common credential-bearing URL detail and bounds stored diagnostics. */
 function safeDiagnostic(message: string): string {
   const redacted = message
-    .replace(/(https?:\/\/)([^@\s/]+)@/gi, "$1[redacted]@")
-    .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1?[redacted]")
-    .replace(/\b(Bearer|GoogleLogin)\s+[^\s]+/gi, "$1 [redacted]")
-    .replace(/\b(auth|token|key|secret)=([^\s&]+)/gi, "$1=[redacted]");
+    .replaceAll(/(https?:\/\/)([^@\s/]+)@/gi, "$1[redacted]@")
+    .replaceAll(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1?[redacted]")
+    .replaceAll(/\b(Bearer|GoogleLogin)\s+[^\s]+/gi, "$1 [redacted]")
+    .replaceAll(/\b(auth|token|key|secret)=([^\s&]+)/gi, "$1=[redacted]");
 
   return redacted.slice(0, 500);
 }

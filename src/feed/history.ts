@@ -18,11 +18,16 @@ export function decodeCursor(raw: string): AttemptCursor | null {
   const decoded = Buffer.from(raw, "base64url").toString("utf8");
   const separator = decoded.indexOf(":");
 
-  if (separator <= 0) return null;
+  if (separator <= 0) {
+    return null;
+  }
+
   const startedAt = Number(decoded.slice(0, separator));
   const id = decoded.slice(separator + 1);
 
-  if (!Number.isFinite(startedAt) || id.length === 0) return null;
+  if (!Number.isFinite(startedAt) || id.length === 0) {
+    return null;
+  }
 
   return { startedAt, id };
 }
@@ -35,16 +40,18 @@ export interface LatestFeedAttempt {
 }
 
 export interface FeedHistory {
-  latestAttempts(feedIds: string[]): Promise<Map<string, LatestFeedAttempt>>;
+  latestAttempts(
+    feedIds: Array<string>,
+  ): Promise<Map<string, LatestFeedAttempt>>;
   listAttempts(
     feedId: string,
     cursor: AttemptCursor | null,
     limit: number,
-  ): Promise<{ rows: AttemptRow[]; nextCursor: AttemptCursor | null }>;
+  ): Promise<{ rows: Array<AttemptRow>; nextCursor: AttemptCursor | null }>;
   attemptItems(
-    attemptIds: string[],
+    attemptIds: Array<string>,
   ): Promise<
-    Map<string, { id: string; title: string | null; url: string | null }[]>
+    Map<string, Array<{ id: string; title: string | null; url: string | null }>>
   >;
   streaks(feedId: string): Promise<{
     problem: { count: number; lowerBound: boolean };
@@ -54,13 +61,13 @@ export interface FeedHistory {
     feedId: string,
     now: number,
   ): Promise<
-    {
+    Array<{
       kind: string;
       httpStatus: number | null;
       count: number;
       lastAt: number;
       lastMessage: string | null;
-    }[]
+    }>
   >;
   countAttempts(feedId: string): Promise<number>;
 }
@@ -71,7 +78,9 @@ export function createFeedHistory(dbBinding: D1Database): FeedHistory {
 
   return {
     async latestAttempts(feedIds) {
-      if (feedIds.length === 0) return new Map();
+      if (feedIds.length === 0) {
+        return new Map();
+      }
 
       const latestPerFeed = db
         .select({
@@ -151,7 +160,9 @@ export function createFeedHistory(dbBinding: D1Database): FeedHistory {
     },
 
     async attemptItems(attemptIds) {
-      if (attemptIds.length === 0) return new Map();
+      if (attemptIds.length === 0) {
+        return new Map();
+      }
 
       const rows = await db
         .select({
@@ -165,11 +176,14 @@ export function createFeedHistory(dbBinding: D1Database): FeedHistory {
 
       const result = new Map<
         string,
-        { id: string; title: string | null; url: string | null }[]
+        Array<{ id: string; title: string | null; url: string | null }>
       >();
 
       for (const row of rows) {
-        if (row.attemptId === null) continue;
+        if (row.attemptId === null) {
+          continue;
+        }
+
         const attemptItems = result.get(row.attemptId) ?? [];
         attemptItems.push({ id: row.id, title: row.title, url: row.url });
         result.set(row.attemptId, attemptItems);
@@ -197,15 +211,21 @@ export function createFeedHistory(dbBinding: D1Database): FeedHistory {
       let problem = 0;
 
       for (const row of scanned) {
-        if (row.outcome === "failed") problem++;
-        else break;
+        if (row.outcome === "failed") {
+          problem++;
+        } else {
+          break;
+        }
       }
 
       let rateLimited = 0;
 
       for (const row of scanned) {
-        if (row.outcome === "rate_limited") rateLimited++;
-        else break;
+        if (row.outcome === "rate_limited") {
+          rateLimited++;
+        } else {
+          break;
+        }
       }
 
       return {

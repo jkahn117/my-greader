@@ -1,12 +1,21 @@
 import { Hono } from "hono";
-import * as v from "valibot";
+import {
+  array,
+  minLength,
+  number,
+  object,
+  optional,
+  pipe,
+  safeParse,
+  string,
+  transform,
+  union,
+} from "valibot";
 import { createLogger } from "../../lib/logger";
 import { analyticsEnabled, createMetrics } from "../../lib/metrics";
 import { normalizeItemId } from "../../lib/crypto";
-import {
-  createItemStateModule,
-  type ItemStateUpdate,
-} from "../../feed/item-state";
+import { createItemStateModule } from "../../feed/item-state";
+import type { ItemStateUpdate } from "../../feed/item-state";
 import { parseStreamId } from "./helpers";
 import type { Variables } from "./helpers";
 
@@ -17,11 +26,11 @@ const state = new Hono<{ Bindings: Env; Variables: Variables }>();
 // ---------------------------------------------------------------------------
 // Marks individual items as read/unread or starred/unstarred.
 
-const editTagSchema = v.object({
+const editTagSchema = object({
   // `i` may appear multiple times — parsed with { all: true }
-  i: v.union([v.string(), v.array(v.string())]),
-  a: v.optional(v.string()), // add tag
-  r: v.optional(v.string()), // remove tag
+  i: union([string(), array(string())]),
+  a: optional(string()), // add tag
+  r: optional(string()), // remove tag
 });
 
 state.post("/reader/api/0/edit-tag", async (c) => {
@@ -38,9 +47,11 @@ state.post("/reader/api/0/edit-tag", async (c) => {
   const userId = c.get("userId");
 
   const body = await c.req.parseBody({ all: true });
-  const parsed = v.safeParse(editTagSchema, body);
+  const parsed = safeParse(editTagSchema, body);
 
-  if (!parsed.success) return c.text("Error", 400);
+  if (!parsed.success) {
+    return c.text("Error", 400);
+  }
 
   const { a, r, i } = parsed.output;
 
@@ -49,7 +60,9 @@ state.post("/reader/api/0/edit-tag", async (c) => {
 
   const itemIds = rawIds.filter(Boolean).map(normalizeItemId);
 
-  if (itemIds.length === 0) return c.text("Error", 400);
+  if (itemIds.length === 0) {
+    return c.text("Error", 400);
+  }
 
   interface TagUpdates {
     isRead?: number;
@@ -60,13 +73,21 @@ state.post("/reader/api/0/edit-tag", async (c) => {
   const addTag = a ?? "";
   const removeTag = r ?? "";
 
-  if (addTag === "user/-/state/com.google/read") updates.isRead = 1;
+  if (addTag === "user/-/state/com.google/read") {
+    updates.isRead = 1;
+  }
 
-  if (removeTag === "user/-/state/com.google/read") updates.isRead = 0;
+  if (removeTag === "user/-/state/com.google/read") {
+    updates.isRead = 0;
+  }
 
-  if (addTag === "user/-/state/com.google/starred") updates.isStarred = 1;
+  if (addTag === "user/-/state/com.google/starred") {
+    updates.isStarred = 1;
+  }
 
-  if (removeTag === "user/-/state/com.google/starred") updates.isStarred = 0;
+  if (removeTag === "user/-/state/com.google/starred") {
+    updates.isStarred = 0;
+  }
 
   if (Object.keys(updates).length === 0) {
     logger.debug("edit-tag: no recognised tag operation", {
@@ -79,10 +100,13 @@ state.post("/reader/api/0/edit-tag", async (c) => {
 
   const changes: ItemStateUpdate = {};
 
-  if (updates.isRead !== undefined) changes.isRead = updates.isRead === 1;
+  if (updates.isRead !== undefined) {
+    changes.isRead = updates.isRead === 1;
+  }
 
-  if (updates.isStarred !== undefined)
+  if (updates.isStarred !== undefined) {
     changes.isStarred = updates.isStarred === 1;
+  }
 
   const changedItems = await createItemStateModule(c.env.DB).update({
     userId,
@@ -115,9 +139,9 @@ state.post("/reader/api/0/edit-tag", async (c) => {
 // POST /reader/api/0/mark-all-as-read
 // ---------------------------------------------------------------------------
 
-const markAllReadSchema = v.object({
-  s: v.pipe(v.string(), v.minLength(1)),
-  ts: v.optional(v.pipe(v.string(), v.transform(Number), v.number())),
+const markAllReadSchema = object({
+  s: pipe(string(), minLength(1)),
+  ts: optional(pipe(string(), transform(Number), number())),
 });
 
 state.post("/reader/api/0/mark-all-as-read", async (c) => {
@@ -129,9 +153,11 @@ state.post("/reader/api/0/mark-all-as-read", async (c) => {
   const userId = c.get("userId");
 
   const body = await c.req.parseBody();
-  const parsed = v.safeParse(markAllReadSchema, body);
+  const parsed = safeParse(markAllReadSchema, body);
 
-  if (!parsed.success) return c.text("Error", 400);
+  if (!parsed.success) {
+    return c.text("Error", 400);
+  }
 
   const { s, ts } = parsed.output;
   const scope = parseStreamId(s);

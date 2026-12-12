@@ -4,16 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "../src/lib/db";
 import { logger } from "../src/lib/logger";
 import { cycleRuns, feeds, subscriptions, users } from "../src/db/schema";
-import {
-  createFeedPoller,
-  createPollingCycleManager,
-  type FeedToCheck,
-  type FeedTransport,
-} from "../src/feed/poll";
-import {
-  runFeedPollingWorkflow,
-  type PollingWorkflowEnv,
-  type WorkflowStepRunner,
+import { createFeedPoller, createPollingCycleManager } from "../src/feed/poll";
+import type { FeedToCheck, FeedTransport } from "../src/feed/poll";
+import { runFeedPollingWorkflow } from "../src/workflows/feed_polling";
+import type {
+  PollingWorkflowEnv,
+  WorkflowStepRunner,
 } from "../src/workflows/feed_polling";
 
 const EMPTY_RSS = `<?xml version="1.0"?><rss version="2.0"><channel>
@@ -698,7 +694,7 @@ describe("durable Feed attempt outcomes", () => {
       prepare(query) {
         return env.DB.prepare(query);
       },
-      async batch<T>(statements: D1PreparedStatement[]) {
+      async batch<T>(statements: Array<D1PreparedStatement>) {
         const results = await env.DB.batch<T>(statements);
 
         if (pauseFirstBatch) {
@@ -1131,7 +1127,9 @@ describe("durable Feed attempt outcomes", () => {
       .where(eq(feeds.id, feed.id))
       .get();
 
-    if (!refreshedFeed) throw new Error("Expected the seeded Feed to exist");
+    if (!refreshedFeed) {
+      throw new Error("Expected the seeded Feed to exist");
+    }
 
     await expect(
       poller.poll(refreshedFeed, {
@@ -1641,7 +1639,9 @@ describe("Cycle Run outcomes", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(async () => {
-          if (testCase.status === null) throw new Error("Network unavailable");
+          if (testCase.status === null) {
+            throw new Error("Network unavailable");
+          }
 
           return new Response(testCase.body, { status: testCase.status });
         }),
@@ -2093,7 +2093,7 @@ describe("Cycle Run outcomes", () => {
       );
 
     expect(terminalEvents).toHaveLength(1);
-    const output = terminalEvents[0]!;
+    const output = terminalEvents[0];
 
     for (const sensitive of [
       "private-user",
@@ -2138,8 +2138,9 @@ describe("Cycle Run outcomes", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const infoSpy = vi.spyOn(logger, "info").mockImplementation((message) => {
-      if (message === "feed polling attempt completed")
+      if (message === "feed polling attempt completed") {
         throw new Error("Logging unavailable");
+      }
     });
 
     const completedSteps = new Map<string, object | void>();

@@ -15,11 +15,8 @@
 // Dashboard domain modules read durable metrics, history, and Feed health
 // from D1. Analytics Engine supplies only optional aggregate trends.
 
-import {
-  MetricUnit,
-  type MetricContext,
-  type MetricEntry,
-} from "@workers-powertools/metrics";
+import { MetricUnit } from "@workers-powertools/metrics";
+import type { MetricContext, MetricEntry } from "@workers-powertools/metrics";
 import { AnalyticsEngineBackend } from "@workers-powertools/metrics/analytics-engine";
 
 export enum ParseStatus {
@@ -106,7 +103,7 @@ export function createMetrics(
   }
 
   const backend = new AnalyticsEngineBackend({ binding: analyticsBinding });
-  const pending: MetricEntry[] = [];
+  const pending: Array<MetricEntry> = [];
 
   // Enqueues a metric entry — does NOT write immediately.
   // Call flush() to send all pending entries via the backend.
@@ -180,7 +177,10 @@ export function createMetrics(
     },
 
     async flush(): Promise<void> {
-      if (pending.length === 0) return;
+      if (pending.length === 0) {
+        return;
+      }
+
       const entries = pending.splice(0);
       await backend.write(entries, METRIC_CONTEXT);
     },

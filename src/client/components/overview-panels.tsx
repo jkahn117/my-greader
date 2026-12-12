@@ -17,8 +17,8 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  type ChartConfig,
 } from "../components/ui/chart";
+import type { ChartConfig } from "../components/ui/chart";
 import { Badge } from "../components/ui/badge";
 
 const readingChartConfig = {
@@ -38,7 +38,7 @@ function ReadingChart({
   windowDays,
   timezone,
 }: {
-  daily: { date: string; count: number }[];
+  daily: Array<{ date: string; count: number }>;
   windowDays: number;
   timezone: string;
 }) {
@@ -143,7 +143,7 @@ export function OverviewPanels({
     );
   }
 
-  const healthRows: [string, number, string?][] = [
+  const healthRows: Array<[string, number, string?]> = [
     ["Unchanged / not modified", data.feedHealth.empty],
     ["New Items", data.feedHealth.successful, "text-primary"],
     ["Rate limited", data.feedHealth.rateLimited, "text-warning-foreground"],

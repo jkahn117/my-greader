@@ -20,10 +20,13 @@ const TOKEN = "bulk-item-state-test-token";
 const USER_ID = "bulk-item-state-user";
 
 // Submit an authenticated bulk read-state update through the GReader API.
-async function requestEditTag(itemIds: string[]): Promise<Response> {
+async function requestEditTag(itemIds: Array<string>): Promise<Response> {
   const body = new URLSearchParams();
 
-  for (const itemId of itemIds) body.append("i", itemId);
+  for (const itemId of itemIds) {
+    body.append("i", itemId);
+  }
+
   body.set("a", "user/-/state/com.google/read");
 
   const ctx = createExecutionContext();
@@ -47,7 +50,7 @@ async function requestEditTag(itemIds: string[]): Promise<Response> {
 }
 
 // Seed subscribed Items in small inserts to stay within SQLite parameter limits.
-async function seedItems(count: number): Promise<string[]> {
+async function seedItems(count: number): Promise<Array<string>> {
   const db = getDb(env.DB);
   const feedId = "bulk-item-state-feed";
 
