@@ -11,7 +11,9 @@ test("reviews marked-read metrics across reporting windows", async ({
   page,
 }) => {
   await page.goto("/app/reading");
-  await expect(page.getByRole("heading", { name: "Reading" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Activity", level: 1 }),
+  ).toBeVisible();
   await expect(page.getByRole("link", { name: "7 days" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -54,8 +56,22 @@ test("reviews marked-read metrics across reporting windows", async ({
   ).toBeVisible();
 
   await page.getByRole("link", { name: "30 days" }).click();
+  await expect(page).toHaveURL(/\/app\/reading\?days=30$/);
   await expect(page.getByTestId("reading-day")).toHaveCount(30);
   await expect(page.getByText(/past 30 days in/).first()).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("link", { name: "30 days" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByTestId("reading-day")).toHaveCount(30);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/reading\?days=14$/);
+  await expect(page.getByTestId("reading-day")).toHaveCount(14);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/app\/reading\?days=30$/);
+  await expect(page.getByTestId("reading-day")).toHaveCount(30);
 });
 
 test("shows empty states for no activity and no Subscriptions", async ({

@@ -10,6 +10,7 @@ import type {
 import { ApiError, apiPostForm } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { SyncButton } from "../components/sync-button";
+import { PageHeading } from "../components/page-headings";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -335,26 +336,23 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Feeds
-          </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">
-            Your Subscriptions
-          </h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+      <PageHeading
+        title="Feeds"
+        description={
+          <p>
             {data.feeds.length} Feed{data.feeds.length === 1 ? "" : "s"} ·{" "}
             {attention} need{attention === 1 ? "s" : ""} attention
             {paused > 0 ? ` · ${paused} manually paused` : ""}. Problems sort
-            first; open a Feed for its check history.
+            first. Open a Feed for its check history.
           </p>
-        </div>
-        <div className="flex flex-wrap items-start gap-2">
-          <ImportOpml />
-          <SyncButton />
-        </div>
-      </div>
+        }
+        action={
+          <div className="flex flex-wrap items-start gap-2">
+            <ImportOpml />
+            <SyncButton />
+          </div>
+        }
+      />
 
       <Card className="gap-0 py-0">
         <CardHeader className="flex flex-col gap-2 border-b py-4 sm:flex-row [.border-b]:pb-4 sm:flex-wrap sm:items-center">

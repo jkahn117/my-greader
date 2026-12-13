@@ -1,0 +1,51 @@
+# Dashboard design system
+
+The [dashboard shell](../src/client/components/shell.tsx) owns the header, content width, and gutters. Both the header and page content use `dashboard-container`: a 66 rem maximum width, with 16 px gutters on phones and 24 px from Tailwind's `sm` breakpoint. Pages supply their own labels, data, and actions.
+
+## Tokens
+
+[styles.css](../src/styles.css) extends the Tailwind v4 theme. Use the role utilities instead of hard-coding colors in a route.
+
+| Role | Utilities |
+| --- | --- |
+| Page and text | `bg-background`, `text-foreground` |
+| Raised and floating surfaces | `bg-card`, `bg-popover` |
+| Supporting text and secondary surfaces | `text-muted-foreground`, `bg-muted`, `bg-accent` for hover and selection |
+| Dividers and field boundaries | `border-border`, `border-input` |
+| Focus and primary actions | `ring-ring`, `bg-primary` with `text-primary-foreground`, `text-primary` for links |
+| Reading activity | `bg-reading`, `text-reading` |
+| Warnings and failures | `text-warning-foreground`, `text-destructive`. Pair the color with a status label. |
+
+Use Tailwind's 4 px spacing scale, its sans-serif defaults, and tabular numbers, which the body already sets. `PageHeading` uses 30 px for the title and 14 px for its description. `SectionHeading` uses 17 px. Use `text-sm` or `text-base` for body copy and `text-supporting` for 13 px notes.
+
+## Components
+
+- Use [PageHeading and SectionHeading](../src/client/components/page-headings.tsx) for plain headings. `PageHeading` takes a title, optional description, and optional action. `SectionHeading` takes a title, optional action, and optional `id` for labeling its enclosing section. Both let actions wrap below the heading.
+- Use [Button](../src/client/components/ui/button.tsx) with the default variant for a primary action, `outline` for a secondary control, `ghost` for quiet controls such as Settings, and `destructive` for destructive actions. Use `size="sm"` for compact controls. Use `asChild` to keep link semantics when styling a link as a button.
+- Reuse the existing [UI components](../src/client/components/ui) for tables, fields, menus, disclosures, and badges. Keep chart layouts and column priorities in the page that needs them.
+
+## Header behavior
+
+Tab reaches Overview and then Settings. Enter, Space, or Down Arrow opens Settings. Use the arrow keys to move between Feeds, Summaries, and Access, then Enter to follow a link. Escape closes the menu and returns focus to Settings. Clicking outside or navigating also closes the menu. Links to the current page expose `aria-current="page"`.
+
+The header can wrap when space is tight. The menu aligns to the right and stays within the viewport. It scrolls if the viewport is too short to show all three choices. Sign out remains available below the page content.
+
+## Composition example
+
+[Activity](../src/client/routes/reading.tsx) uses `PageHeading` for the title and gives the time-window links to its action slot. The heading controls spacing without knowing that the links update `?days=`.
+
+```tsx
+<PageHeading
+	title="Activity"
+	description={
+		<p>
+			Read marks synced from your reader, not a measure of reading
+			completion
+			{range ? ` · ${range} (${data.timezone})` : ""}
+		</p>
+	}
+	action={<WindowControl active={data.days} />}
+/>
+```
+
+Change the token when its role needs to change everywhere. Change the shared component when all its uses need the same adjustment. If a difference recurs and means something, such as an outline action versus a primary one, give it a named variant instead of repeating utility classes. Keep one-off layout in the page.

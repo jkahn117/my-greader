@@ -16,6 +16,7 @@ import {
   useFeedAttempts,
 } from "../components/attempt-history";
 import { formatDateTime, formatInterval } from "../lib/time";
+import { PageHeading, SectionHeading } from "../components/page-headings";
 import { Card, CardContent } from "../components/ui/card";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -331,59 +332,59 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
         ← Feeds
       </Link>
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight break-words sm:text-3xl">
-              {detail.title ?? detail.feedUrl}
-            </h1>
+      <PageHeading
+        title={detail.title ?? detail.feedUrl}
+        description={
+          <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={detail.status} />
+            <p className="wrap-anywhere">
+              {detail.feedUrl}
+              {detail.folder ? ` · Folder: ${detail.folder}` : " · No folder"}
+            </p>
           </div>
-          <p className="text-sm break-all text-muted-foreground">
-            {detail.feedUrl}
-            {detail.folder ? ` · Folder: ${detail.folder}` : " · No folder"}
-          </p>
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button ref={actionRef} variant="outline" disabled={busy}>
-              Feed actions
-              <ChevronDown />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {deactivated ? (
-              <DropdownMenuItem onSelect={() => void runAction("reactivate")}>
-                Reactivate feed
-              </DropdownMenuItem>
-            ) : (
+        }
+        action={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={actionRef} variant="outline" disabled={busy}>
+                Feed actions
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {deactivated ? (
+                <DropdownMenuItem onSelect={() => void runAction("reactivate")}>
+                  Reactivate feed
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => void runAction("deactivate")}
+                >
+                  Deactivate feed
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
-                onSelect={() => void runAction("deactivate")}
+                onSelect={() => void removeSubscription()}
               >
-                Deactivate feed
+                Remove subscription
               </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onSelect={() => void removeSubscription()}
-            >
-              Remove subscription
-            </DropdownMenuItem>
-            {detail.htmlUrl && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  <a href={detail.htmlUrl} target="_blank" rel="noreferrer">
-                    Open website
-                  </a>
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+              {detail.htmlUrl && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <a href={detail.htmlUrl} target="_blank" rel="noreferrer">
+                      Open website
+                    </a>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
 
       {notice && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -447,7 +448,7 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
 
       <Card>
         <CardContent className="space-y-3 text-sm">
-          <h2 className="font-semibold">AI summaries</h2>
+          <SectionHeading title="AI summaries" />
           {data.summaryRules.length ? (
             <>
               <p>Domain rules matching the 50 most recent Items:</p>

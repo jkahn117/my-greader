@@ -5,7 +5,7 @@
    Palette: blue for actions/ingestion, violet for reading, amber for
    actionable warnings, red for failures / automatic deactivation. */
 @theme {
-  /* Cool gray surfaces behind white cards (design rev05) */
+  /* Cool gray canvas behind white surfaces */
   --color-background:          #f4f5f8;
   --color-foreground:          #18181b;
   --color-card:                oklch(1 0 0);
@@ -34,7 +34,7 @@
   /* Borders, inputs, focus rings */
   --color-border:              #dfe2e8;
   --color-input:               #cdd2de;
-  --color-ring:                oklch(0.708 0.19 262.881);
+  --color-ring:                #2457d6;
 
   /* Reading — violet */
   --color-reading:             #8152d5;
@@ -48,11 +48,17 @@
   --color-destructive:         #b42332;
   --color-destructive-foreground: oklch(0.985 0 0);
 
-  /* Graphite navigation rail */
-  --color-sidebar:             #181c25;
-  --color-sidebar-foreground:  oklch(0.985 0 0);
-  --color-sidebar-muted:       #afb6c3;
-  --color-sidebar-accent:      #343944;
+  --container-dashboard:      66rem;
+  --text-page-title:           1.875rem;
+  --text-page-title--line-height: 1.2;
+  --text-section-title:        1.0625rem;
+  --text-section-title--line-height: 1.4;
+  --text-supporting:           0.8125rem;
+  --text-supporting--line-height: 1.5;
+}
+
+@utility dashboard-container {
+  @apply mx-auto w-full max-w-dashboard px-4 sm:px-6;
 }
 
 /* Apply background + text defaults to the page */
@@ -65,6 +71,11 @@
     font-variant-numeric: tabular-nums;
     background-color: var(--color-background);
     color: var(--color-foreground);
+  }
+
+  :where(a, button, summary, select, input, textarea):focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
   }
 
   button, [role="button"], summary, label[for], select, input[type="checkbox"], input[type="radio"] {

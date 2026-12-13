@@ -9,6 +9,7 @@ import type {
 } from "../../shared/dashboard-api";
 import { READING_WINDOWS } from "../../shared/dashboard-api";
 import { cn } from "../lib/utils";
+import { PageHeading, SectionHeading } from "../components/page-headings";
 import {
   Card,
   CardContent,
@@ -97,7 +98,7 @@ function WindowControl({ active }: { active: ReadingWindowDays }) {
           search={{ days }}
           aria-current={days === active ? "page" : undefined}
           className={cn(
-            "rounded px-3 py-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "rounded px-3 py-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
             days === active
               ? "bg-reading text-reading-foreground"
               : "text-muted-foreground hover:text-foreground",
@@ -247,7 +248,7 @@ export function ReadingPending() {
       <div className="space-y-2">
         <Skeleton className="h-4 w-24" />
         <Skeleton className="h-8 w-72" />
-        <Skeleton className="h-4 w-96" />
+        <Skeleton className="h-4 w-96 max-w-full" />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Skeleton className="h-72 w-full" />
@@ -285,10 +286,8 @@ export function ReadingError({ status }: { status?: number }) {
 }
 
 /**
- * Reading — revision 05 panel: marked-read metric + violet daily chart in
- * one column, starred metric + per-Feed breakdown in the other, with honest
- * captions below. Every total, chart, breakdown, and caption derives from
- * the same response, so window and Subscription scope always agree.
+ * Activity uses one response for the totals, chart, and per-Feed breakdown,
+ * so the reporting window and Subscription scope always agree.
  */
 export function ReadingPage({ data }: { data: ReadingResponse }) {
   const first = data.daily[0]?.date;
@@ -303,22 +302,17 @@ export function ReadingPage({ data }: { data: ReadingResponse }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Reading
-          </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">
-            Reading activity
-          </h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+      <PageHeading
+        title="Activity"
+        description={
+          <p>
             Read marks synced from your reader, not a measure of reading
             completion
             {range ? ` · ${range} (${data.timezone})` : ""}
           </p>
-        </div>
-        <WindowControl active={data.days} />
-      </div>
+        }
+        action={<WindowControl active={data.days} />}
+      />
 
       {data.subscriptionCount === 0 ? (
         <Card>
@@ -385,9 +379,9 @@ export function ReadingPage({ data }: { data: ReadingResponse }) {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <h2 className="text-sm font-semibold">
-                  Marked read by Feed · {data.days} days
-                </h2>
+                <SectionHeading
+                  title={`Marked read by Feed · ${data.days} days`}
+                />
                 {data.byFeed.length === 0 ? (
                   <p className="py-4 text-sm text-muted-foreground">
                     No Feed breakdown yet. It will appear when read activity is

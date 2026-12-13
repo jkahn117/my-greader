@@ -87,18 +87,19 @@ In Current, choose **Settings → Sync → FreshRSS**:
 ```
 Server URL:  https://reader.example.com
 Username:    your email address
-Password:    API token from the dashboard's Access tab
+Password:    API Token from Settings → Access
 ```
 
-The dashboard’s **Access** tab generates and revokes API tokens. Copy a token when it is shown; it is only displayed once. Other readers can connect if they support FreshRSS / Google Reader-compatible sync and accept a custom server URL.
+Open **Settings → Access** to create or revoke an API Token. Copy the token when it appears. The dashboard shows it only once. Other readers can connect if they support FreshRSS / Google Reader-compatible sync and accept a custom server URL.
 
 ### 5. Use the dashboard
 
-Visit `https://reader.example.com/app` and sign in through Cloudflare Access. The dashboard includes:
+Visit `https://reader.example.com/app` and sign in through Cloudflare Access. The dashboard opens on **Overview**. Follow **View activity** for reading metrics, or open **Settings** for Feeds, Summaries, and Access.
 
 - **Overview** (`/app/overview`): Item and marked-read summaries, Feed health, latest Cycle Run lifecycle, and needs-attention links. Optional Analytics Engine data adds a 30-day trend.
 - **Feeds** (`/app/feeds`): filter Subscriptions, import OPML, and start normal or forced polling. Open a Feed for its health, deactivate/reactivate controls, and paginated durable attempt history with attributed Items.
-- **Reading** (`/app/reading`): marked-read metrics over 7, 14, or 30 display-timezone calendar days. These describe current Item State and server receipt times, not reading sessions or time spent reading.
+- **Activity** (`/app/reading`): marked-read metrics over 7, 14, or 30 display-timezone calendar days. These describe current Item State and server receipt times, not reading sessions or time spent reading.
+- **Summaries** (`/app/summaries`): review UTC usage and manage AI summary defaults and domain rules.
 - **Access** (`/app/access`): create and revoke reader API Tokens, and copy FreshRSS connection settings.
 
 The former server-rendered `/app/metrics` and `/app/timeline` pages and top-level `/tokens/*`, `/feeds/*`, and `/import` management endpoints are no longer supported. Reader protocol routes are unchanged.

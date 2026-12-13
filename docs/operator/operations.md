@@ -31,7 +31,7 @@ The remaining sections are setup reference, not routine reading. The recipes hav
 
 The [terminal-event adapter](../../src/lib/polling-telemetry.ts) emits `eventName: "feed_attempt_completed"`, `cycleRunId`, `attemptId`, `feedId`, `outcome`, `errorClass`, `httpStatus`, `parserStatus`, and `newItems`. Outcomes are `new_items`, `unchanged`, `not_modified`, `rate_limited`, `failed`, and `skipped`. Parser statuses are `success`, `fallback`, `failure`, and `not_attempted`. Inapplicable HTTP status and error class are JSON nulls. Do not infer a parser failure from a missing HTTP status or count every error-level log as a distinct failed attempt.
 
-Use `feedId` to find the durable evidence in application Feed detail. Shared polling events omit User identity, Feed URLs, and Feed titles. Logs are best effort and can be lost after a D1 commit. No alert or chart replaces D1-backed Overview, Feed detail, or Reading. Inbound domain analytics describe requests to this service, not outbound Feed polling.
+Use `feedId` to find the durable evidence in application Feed detail. Shared polling events omit User identity, Feed URLs, and Feed titles. Logs are best effort and can be lost after a D1 commit. No alert or chart replaces D1-backed Overview, Feed detail, or Activity. Inbound domain analytics describe requests to this service, not outbound Feed polling.
 
 ## Discover the log schema before copying SQL
 

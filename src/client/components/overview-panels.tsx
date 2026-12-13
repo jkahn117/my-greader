@@ -20,6 +20,7 @@ import {
 } from "../components/ui/chart";
 import type { ChartConfig } from "../components/ui/chart";
 import { Badge } from "../components/ui/badge";
+import { SectionHeading } from "./page-headings";
 
 const readingChartConfig = {
   count: { label: "Marked read", color: "var(--color-reading)" },
@@ -125,6 +126,18 @@ const ATTENTION_PILL: Record<
   auto_deactivated: { label: "Auto-deactivated", variant: "destructive" },
 };
 
+function ViewActivityLink() {
+  return (
+    <Link
+      to="/reading"
+      search={{ days: 7 }}
+      className="text-supporting font-medium text-primary underline-offset-4 hover:underline"
+    >
+      View activity <span aria-hidden="true">→</span>
+    </Link>
+  );
+}
+
 export function OverviewPanels({
   data,
   timezone,
@@ -136,10 +149,13 @@ export function OverviewPanels({
 }) {
   if (!data) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Overview panels could not be loaded — the summary above is still
-        accurate.
-      </p>
+      <div className="space-y-1">
+        <p className="text-sm text-muted-foreground">
+          Overview panels could not be loaded. The summary above is still
+          accurate.
+        </p>
+        <ViewActivityLink />
+      </div>
     );
   }
 
@@ -155,17 +171,13 @@ export function OverviewPanels({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[2fr_1fr]">
         <Card>
-          <CardHeader className="flex flex-row items-baseline justify-between gap-2 space-y-0">
-            <CardTitle>Your reading activity</CardTitle>
-            <Link
-              to="/reading"
-              search={{ days: 7 }}
-              className="text-xs font-medium text-primary underline-offset-4 hover:underline"
-            >
-              Reading detail →
-            </Link>
+          <CardHeader>
+            <SectionHeading
+              title="Your reading activity"
+              action={<ViewActivityLink />}
+            />
           </CardHeader>
           <CardContent className="space-y-4">
             <ReadingChart
@@ -316,18 +328,24 @@ export function OverviewPanels({
                         <Link
                           to="/feeds/$feedId"
                           params={{ feedId: f.feedId }}
-                          className="group flex items-center gap-4 py-3"
+                          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:flex sm:gap-4"
                         >
-                          <span className="w-40 shrink-0 truncate text-sm font-semibold">
+                          <span className="min-w-0 text-sm font-semibold wrap-anywhere sm:w-40 sm:shrink-0">
                             {f.title ?? f.feedId}
                           </span>
-                          <Badge variant={pill.variant} className="shrink-0">
+                          <Badge
+                            variant={pill.variant}
+                            className="row-start-2 shrink-0"
+                          >
                             {pill.label}
                           </Badge>
-                          <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
+                          <span className="col-span-2 min-w-0 text-supporting wrap-anywhere text-muted-foreground sm:flex-1">
                             {f.detail}
                           </span>
-                          <ChevronRight className="size-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="col-start-2 row-start-1 size-4 shrink-0 text-primary"
+                          />
                         </Link>
                       </li>
                     );

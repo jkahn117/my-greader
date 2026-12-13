@@ -1,20 +1,23 @@
 /** @jsxImportSource react */
 import { Outlet } from "@tanstack/react-router";
-import { AppSidebar } from "./app-sidebar";
+import { AppHeader } from "./app-header";
 
-/**
- * Management shell — graphite navigation rail (design rev05) framing every
- * dashboard route; ~1200px content column on cool gray surfaces.
- */
+/** The header and routed dashboard pages share a content width and gutters. */
 export function Shell() {
   return (
     <div className="min-h-screen bg-background">
-      <AppSidebar />
-      <main className="lg:pl-[218px]">
-        <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          <Outlet />
-        </div>
+      <AppHeader />
+      <main className="dashboard-container py-6 sm:py-8">
+        <Outlet />
       </main>
+      <footer className="dashboard-container pb-4 text-right text-supporting">
+        <a
+          href="/auth/logout"
+          className="text-muted-foreground underline-offset-4 hover:underline"
+        >
+          Sign out
+        </a>
+      </footer>
     </div>
   );
 }

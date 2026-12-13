@@ -43,21 +43,18 @@ function overviewPanels(missing: number) {
   };
 }
 
-test("routes through the dashboard shell and reloads a deep link", async ({
-  page,
-}) => {
-  await page.goto("/app");
+test("opens Activity from Overview and returns with Back", async ({ page }) => {
+  await page.goto("/app/overview");
+  await page.getByRole("link", { name: "View activity", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/reading\?days=7$/);
+  await expect(
+    page.getByRole("heading", { name: "Activity", level: 1 }),
+  ).toBeVisible();
+  await page.goBack();
   await expect(page).toHaveURL(/\/app\/overview$/);
-
-  const nav = page.getByRole("navigation", { name: "Dashboard" });
-  for (const label of ["Overview", "Feeds", "Reading", "Access"]) {
-    await expect(nav.getByRole("link", { name: label })).toBeVisible();
-  }
-
-  await nav.getByRole("link", { name: "Reading" }).click();
-  await expect(page.getByRole("heading", { name: "Reading" })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Reading" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View activity", exact: true }),
+  ).toBeVisible();
 });
 
 test("refreshes the summary and panels after a Sync", async ({ page }) => {
@@ -128,6 +125,9 @@ test("recovers failed panels on a later router refresh", async ({ page }) => {
     page.getByText("Overview panels could not be loaded"),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View activity", exact: true }),
+  ).toHaveAttribute("href", "/app/reading?days=7");
   const syncResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith("/app/api/feeds/sync") &&

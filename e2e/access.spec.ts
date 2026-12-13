@@ -10,7 +10,7 @@ test("creates a token that is shown once and persists", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/app/access");
   await expect(
-    page.getByRole("heading", { level: 1, name: "API Tokens" }),
+    page.getByRole("heading", { level: 1, name: "Access" }),
   ).toBeVisible();
   await expect(page.getByRole("row", { name: /Seeded Keeper/ })).toContainText(
     "Never",

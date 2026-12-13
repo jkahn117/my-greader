@@ -9,6 +9,7 @@ import type {
 } from "../../shared/dashboard-api";
 import { ApiError, apiDelete, apiPost } from "../lib/api";
 import { formatTime } from "../lib/time";
+import { PageHeading } from "../components/page-headings";
 import {
   Card,
   CardContent,
@@ -33,31 +34,13 @@ import {
   TableRow,
 } from "../components/ui/table";
 
-/** Page header per dashboard convention: eyebrow, title, subtitle, action. */
-function PageHeader({ action }: { action?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Access
-        </p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight">API Tokens</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Named credentials, observed use and revocation.
-        </p>
-      </div>
-      {action}
-    </div>
-  );
-}
-
 export function AccessPending() {
   return (
     <div className="space-y-6">
       <div className="space-y-2">
         <Skeleton className="h-4 w-20" />
         <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-80" />
+        <Skeleton className="h-4 w-80 max-w-full" />
       </div>
       <Skeleton className="h-56 w-full" />
       <Skeleton className="h-12 w-full" />
@@ -70,7 +53,7 @@ export function AccessError({ status }: { status?: number }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader />
+      <PageHeading title="Access" />
       <Card>
         <CardContent className="py-10 text-center">
           <p className="text-sm font-medium text-destructive">
@@ -468,7 +451,9 @@ export function AccessPage({ data }: { data: TokensResponse }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader
+      <PageHeading
+        title="Access"
+        description="Use a separate API Token for each reader."
         action={
           <Button
             ref={createRef}

@@ -4,6 +4,7 @@ import type {
   OverviewResponse,
 } from "../../shared/dashboard-api";
 import { OverviewPanels } from "../components/overview-panels";
+import { PageHeading } from "../components/page-headings";
 import { SyncButton } from "../components/sync-button";
 import { formatTime } from "../lib/time";
 import {
@@ -90,7 +91,7 @@ export function OverviewPending() {
       <div className="space-y-2">
         <Skeleton className="h-4 w-24" />
         <Skeleton className="h-8 w-72" />
-        <Skeleton className="h-4 w-96" />
+        <Skeleton className="h-4 w-96 max-w-full" />
       </div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
@@ -124,7 +125,7 @@ export function OverviewError({ status }: { status?: number }) {
 }
 
 /**
- * Overview — "Your deployment at a glance": summary totals in the spec order
+ * Overview: summary totals in the spec order
  * (Feeds, New Items 7d, Items marked read 7d, Feeds needing attention), then
  * reading + feed health panels, then the compact Needs attention list.
  */
@@ -137,20 +138,11 @@ export function OverviewPage({
 }) {
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Overview
-          </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">
-            Your deployment at a glance
-          </h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Reading activity and Feed health. {cycleSubtitle(data.latestCycle)}
-          </p>
-        </div>
-        <SyncButton />
-      </div>
+      <PageHeading
+        title="Overview"
+        description={`Reading activity and Feed health. ${cycleSubtitle(data.latestCycle)}`}
+        action={<SyncButton />}
+      />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
