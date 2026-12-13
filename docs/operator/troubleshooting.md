@@ -19,7 +19,8 @@ A successful check without new Items is not a failure. Next eligibility is not a
 | `failed`, `errorClass: network`, `Feed response exceeds the 3145728-byte limit` | The Feed body exceeded 3 MiB after HTTP decompression, where applicable. Polling canceled the body read without parsing or saving Items. Use a shorter Feed URL if the publisher offers one, or ask the publisher to reduce the response. Forcing a sync will not bypass the cap. |
 | `failed`, `errorClass: network` | The request or body read failed. Use the diagnostic to investigate; do not infer a publisher or platform outage from one attempt. |
 | `failed`, `errorClass: http` | Inspect the HTTP status. A 403 proves a forbidden response, not which provider blocked it. A 404 does not by itself prove the Feed moved. |
-| `parserStatus: fallback` | Strict parsing failed, but lenient extraction succeeded. This is not a hard parser failure. |
+| `failed`, `errorClass: parse`, `metadata limit` or `JSON limit` diagnostic | The Feed parsed, but a metadata field or serialized Item row exceeded the storage budget. The attempt saved no Items. Ask the publisher to shorten the indicated field or reduce the size of the Item metadata. Forcing a sync does not bypass the limit. |
+| `parserStatus: fallback` | Strict parsing failed, but lenient extraction succeeded. Check the outcome to see whether ingestion also succeeded. |
 | `failed`, `parserStatus: failure`, `errorClass: parse` | Both parsing paths failed. The response may be malformed XML or something else, such as an HTML error page. |
 | `skipped` or unfinished work | Not a successful HTTP check or a failed Feed. Inspect ownership and lifecycle evidence before treating it as either. |
 
@@ -27,7 +28,7 @@ The parser uses Feedsmith after strict XML validation, with a lenient linkedom f
 
 ## Understand Deactivation and Backoff
 
-The current polling policy deactivates after five consecutive transient errors, including oversized responses, other network failures, parser failures, and HTTP 5xx failures. HTTP 401, 403, 404, and 410 are permanent errors and deactivate after two consecutive errors. HTTP 429 is handled separately and does not count toward those thresholds.
+The current polling policy deactivates after five consecutive transient errors, including oversized responses or metadata, other network failures, parser failures, and HTTP 5xx failures. HTTP 401, 403, 404, and 410 are permanent errors and deactivate after two consecutive errors. HTTP 429 is handled separately and does not count toward those thresholds.
 
 Quiet Feeds back off to four hours. A longer Feed-provided `<ttl>` can extend eligibility up to 24 hours, and HTTP 429 can carry a `Retry-After` hint. A long interval without errors can therefore be normal. New Items reset the normal interval to 30 minutes unless a longer Feed timing hint applies.
 

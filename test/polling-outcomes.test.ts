@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "../src/lib/db";
 import { logger } from "../src/lib/logger";
+import { deriveItemId } from "../src/lib/crypto";
+import { parseFeed } from "../src/lib/feed-parser";
 import { cycleRuns, feeds, subscriptions, users } from "../src/db/schema";
 import { createFeedPoller, createPollingCycleManager } from "../src/feed/poll";
 import type { FeedToCheck, FeedTransport } from "../src/feed/poll";
@@ -27,6 +29,13 @@ const ONE_ITEM_RSS = `<?xml version="1.0"?><rss version="2.0"><channel>
     <guid>https://example.com/one</guid>
   </item>
 </channel></rss>`;
+
+function rssWithItemTitle(title: string): string {
+  return ONE_ITEM_RSS.replace(
+    "<title>One Item</title>",
+    `<title>${title}</title>`,
+  );
+}
 
 /** Builds a large but ordinary RSS document without coupling the test to parser internals. */
 function rssWithItems(count: number): string {
@@ -83,6 +92,49 @@ function workflowEnv(
     ANALYTICS_ENABLED: "false",
     ...overrides,
   };
+}
+
+/** Simulates a deliberately small D1 string limit on Item JSON parameters only. */
+function limitItemJsonParameter(maxBytes: number): D1Database {
+  const encoder = new TextEncoder();
+
+  return new Proxy(env.DB, {
+    get(db, key: keyof D1Database) {
+      if (key !== "prepare") {
+        return db[key].bind(db);
+      }
+
+      return (query: string) => {
+        const statement = db.prepare(query);
+
+        if (!query.includes("FROM json_each(?)")) {
+          return statement;
+        }
+
+        return new Proxy(statement, {
+          get(target, key: keyof D1PreparedStatement) {
+            if (key !== "bind") {
+              return target[key].bind(target);
+            }
+
+            return (...values: Array<unknown>) => {
+              if (
+                values.some(
+                  (value) =>
+                    typeof value === "string" &&
+                    encoder.encode(value).length > maxBytes,
+                )
+              ) {
+                throw new Error("mock D1 Item JSON parameter limit exceeded");
+              }
+
+              return target.bind(...values);
+            };
+          },
+        });
+      };
+    },
+  });
 }
 
 /** Creates the public FeedPoller input from a seeded Feed row. */
@@ -973,7 +1025,7 @@ describe("durable Feed attempt outcomes", () => {
     expect(persistedFeed).toEqual({ consecutive_errors: 2 });
   });
 
-  it("resumes an unfinished attempt after expiry and fences its old runtime", async () => {
+  it("resumes an unfinished attempt after expiry and fences a storage limit failure from its old runtime", async () => {
     const feed = feedInput("resumed", { consecutiveErrors: 2 });
     await seedAttempt(feed, "cycle-resumed");
     await getDb(env.DB)
@@ -1018,7 +1070,7 @@ describe("durable Feed attempt outcomes", () => {
 
     await vi.waitFor(() => expect(retryTransport.get).toHaveBeenCalledOnce());
 
-    releaseOldRuntime(new Response(null, { status: 304 }));
+    releaseOldRuntime(new Response(rssWithItemTitle("é".repeat(8193))));
 
     const oldResult = await oldPoll.then(
       () => "committed",
@@ -1124,6 +1176,182 @@ describe("durable Feed attempt outcomes", () => {
       newItems: 1,
     });
     expect(transport.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      field: "Item title",
+      xml: (): string =>
+        rssWithItemTitle("é".repeat(8193)).replace("</rss>", ""),
+      parserStatus: "fallback",
+    },
+    {
+      field: "Item URL",
+      xml: () =>
+        ONE_ITEM_RSS.replace(
+          "https://example.com/one</link>",
+          `${"é".repeat(2800)}</link>`,
+        ),
+    },
+    {
+      field: "Item GUID",
+      xml: () =>
+        ONE_ITEM_RSS.replace(
+          "https://example.com/one</guid>",
+          `${"a".repeat(16_385)}</guid>`,
+        ),
+    },
+    {
+      field: "Item author",
+      xml: () =>
+        ONE_ITEM_RSS.replace(
+          "</guid>",
+          `</guid><dc:creator>${"é".repeat(8193)}</dc:creator>`,
+        ),
+    },
+    {
+      field: "Feed title",
+      xml: () => ONE_ITEM_RSS.replace("One Item Feed", "é".repeat(8193)),
+    },
+    {
+      field: "Feed home page URL",
+      xml: () =>
+        ONE_ITEM_RSS.replace(
+          "https://example.com</link>",
+          `${"é".repeat(2800)}</link>`,
+        ),
+    },
+    {
+      field: "Feed ETag",
+      xml: (): string => ONE_ITEM_RSS,
+      headers: { ETag: `"${"a".repeat(16_384)}"` },
+    },
+  ])(
+    "rejects oversized $field metadata before ingestion",
+    async ({ field, xml, headers, parserStatus = "success" }) => {
+      const feed = feedInput("metadata");
+      const cycleRunId = "cycle-metadata";
+      const attemptId = "attempt-metadata";
+      await seedAttempt(feed, cycleRunId);
+      const poller = createFeedPoller(
+        env.DB,
+        {
+          get: async () => new Response(xml(), { headers }),
+        },
+        { publish() {} },
+        () => 1_735_732_800_000,
+      );
+
+      await expect(
+        poller.poll(feed, { cycleRunId, attemptId }),
+      ).resolves.toMatchObject({
+        outcome: "failed",
+        errorClass: "parse",
+        error: `${field} exceeds the 16384-byte metadata limit`,
+      });
+      expect(await readAttempt(attemptId)).toMatchObject({
+        parser_status: parserStatus,
+        new_items: 0,
+      });
+    },
+  );
+
+  it("rejects an oversized JSON row after escaping, then ingests corrected metadata unchanged", async () => {
+    const feed = feedInput("item-json-limit");
+    const cycleRunId = "cycle-item-json-limit";
+    const attempt = { cycleRunId, attemptId: "attempt-item-json-limit" };
+    await seedAttempt(feed, cycleRunId);
+    const title = '"'.repeat(16 * 1024);
+    const content = "\\".repeat(50 * 1024);
+    const xml = rssWithItemTitle(title).replace(
+      "</guid>",
+      `</guid><description>${content}</description>`,
+    );
+    const transport = { get: vi.fn(async () => new Response(xml)) };
+    const poller = createFeedPoller(
+      env.DB,
+      transport,
+      { publish() {} },
+      () => 1_735_732_800_000,
+    );
+
+    for (let i = 0; i < 2; i++) {
+      await expect(poller.poll(feed, attempt)).resolves.toMatchObject({
+        outcome: "failed",
+        errorClass: "parse",
+        error: "Item row exceeds the 131072-byte JSON limit",
+      });
+    }
+    expect(transport.get).toHaveBeenCalledOnce();
+    const db = getDb(env.DB);
+    expect(
+      await db.select().from(feeds).where(eq(feeds.id, feed.id)).get(),
+    ).toMatchObject({
+      consecutiveErrors: 1,
+      lastSuccessfulPollAt: null,
+      initialBackloadCompletedAt: null,
+    });
+    expect(await readAttempt(attempt.attemptId)).toMatchObject({
+      parser_status: "success",
+      new_items: 0,
+    });
+
+    const correctedCycle = "cycle-corrected-item";
+    const correctedAttempt = "attempt-corrected-item";
+    await db.insert(cycleRuns).values({
+      id: correctedCycle,
+      ranAt: 1_735_732_800_001,
+      triggerReason: "forced",
+      status: "running",
+    });
+    const correctedTitle = "📰".repeat(4096);
+    transport.get.mockResolvedValueOnce(
+      new Response(rssWithItemTitle(correctedTitle)),
+    );
+    await expect(
+      poller.poll(feed, {
+        cycleRunId: correctedCycle,
+        attemptId: correctedAttempt,
+      }),
+    ).resolves.toMatchObject({
+      outcome: "new_items",
+      newItems: 1,
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT id, title, first_ingestion_attempt_id FROM items",
+      ).all(),
+    ).toMatchObject({
+      results: [
+        {
+          id: await deriveItemId("https://example.com/one"),
+          title: correctedTitle,
+          first_ingestion_attempt_id: correctedAttempt,
+        },
+      ],
+    });
+    expect(
+      await db.select().from(feeds).where(eq(feeds.id, feed.id)).get(),
+    ).toMatchObject({
+      consecutiveErrors: 0,
+      lastError: null,
+    });
+  });
+
+  it("parses an in-budget response whose Item JSON would exceed the documented D1 string limit", () => {
+    const encoder = new TextEncoder();
+    const title = '"'.repeat(1_000_000);
+    const xml = rssWithItemTitle(title);
+    expect(encoder.encode(xml).length).toBeLessThan(MAX_FEED_RESPONSE_BYTES);
+
+    const parsedTitle = parseFeed(xml).items[0]?.title;
+    expect(parsedTitle?.length).toBe(1_000_000);
+    // This is serialization only. No provider or local D1 binding receives it.
+    const jsonBytes = encoder.encode(
+      JSON.stringify([{ title: parsedTitle }]),
+    ).length;
+    expect(jsonBytes).toBe(2_000_014);
+    expect(jsonBytes).toBeGreaterThan(2_000_000);
   });
 
   it("uses explicit backload completion to admit late Items and reject purged old Items", async () => {
@@ -1250,9 +1478,10 @@ describe("Cycle Run outcomes", () => {
     instanceId: string,
     triggerReason: "scheduled" | "manual" | "forced",
     step = immediateStep(),
+    bindings = workflowEnv(),
   ) {
     await runFeedPollingWorkflow(
-      workflowEnv(),
+      bindings,
       {
         instanceId,
         workflowName: "feed-polling",
@@ -1346,6 +1575,97 @@ describe("Cycle Run outcomes", () => {
       .from(cycleRuns)
       .where(eq(cycleRuns.id, cycleId));
     expect(cycle).toMatchObject({
+      status: "completed",
+      checkedFeeds: 9,
+      failedFeeds: 1,
+      newItems: 1,
+    });
+  });
+
+  it("records oversized Item metadata before polling the ninth Feed in a later batch", async () => {
+    const dueFeeds = await seedDueFeeds(9);
+    const [oversizedFeed] = dueFeeds;
+    const ninthFeed = dueFeeds.at(8);
+
+    if (!ninthFeed) {
+      throw new Error("The test needs a Feed in the second batch");
+    }
+
+    const db = getDb(env.DB);
+    await db
+      .update(feeds)
+      .set({ consecutiveErrors: 4, etag: '"old"' })
+      .where(eq(feeds.id, oversizedFeed.id));
+    const oversizedTitle = "dummy upstream title " + "é".repeat(8192);
+    const xml = rssWithItemTitle(oversizedTitle).replace(
+      "<item>",
+      "<item><title>Valid sibling</title><guid>valid-sibling</guid></item><item>",
+    );
+    const cycleId = "oversized-metadata-cycle";
+    const diagnostic = "Item title exceeds the 16384-byte metadata limit";
+    const steps: Array<string> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === oversizedFeed.feedUrl) {
+          return new Response(xml, { headers: { ETag: '"new"' } });
+        }
+
+        return url === ninthFeed.feedUrl
+          ? new Response(ONE_ITEM_RSS)
+          : new Response(null, { status: 304 });
+      }),
+    );
+
+    await runWorkflow(
+      cycleId,
+      "scheduled",
+      stepWithBefore(async (name) => {
+        steps.push(name);
+
+        if (name === "fetch-batch-1") {
+          expect(
+            await readAttempt(`${cycleId}:${oversizedFeed.id}`),
+          ).toMatchObject({
+            outcome: "failed",
+            error_class: "parse",
+            http_status: 200,
+            parser_status: "success",
+            diagnostic,
+            new_items: 0,
+          });
+        }
+      }),
+      workflowEnv({ DB: limitItemJsonParameter(1024) }),
+    );
+
+    expect(steps).toEqual([
+      "get-due-feeds",
+      "fetch-batch-0",
+      "fetch-batch-1",
+      "record-cycle",
+    ]);
+    expect(await readAttempt(`${cycleId}:${ninthFeed.id}`)).toMatchObject({
+      outcome: "new_items",
+      new_items: 1,
+    });
+    expect(
+      await db.select().from(feeds).where(eq(feeds.id, oversizedFeed.id)).get(),
+    ).toMatchObject({
+      lastError: diagnostic,
+      consecutiveErrors: 5,
+      deactivationReason: "automatic_transient",
+      lastSuccessfulPollAt: null,
+      etag: '"old"',
+    });
+    expect(
+      await env.DB.prepare("SELECT feed_id FROM items").all(),
+    ).toMatchObject({
+      results: [{ feed_id: ninthFeed.id }],
+    });
+    expect(
+      await db.select().from(cycleRuns).where(eq(cycleRuns.id, cycleId)).get(),
+    ).toMatchObject({
       status: "completed",
       checkedFeeds: 9,
       failedFeeds: 1,
