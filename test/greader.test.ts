@@ -108,8 +108,11 @@ async function fetch(path: string, init: RequestInit = {}): Promise<Response> {
   return res;
 }
 
-function authHeaders(token = TOKEN): HeadersInit {
-  return { Authorization: `GoogleLogin auth=${token}` };
+function authHeaders(token = TOKEN) {
+  return { Authorization: `GoogleLogin auth=${token}` } satisfies Record<
+    string,
+    string
+  >;
 }
 
 function formBody(params: Record<string, string>): BodyInit {

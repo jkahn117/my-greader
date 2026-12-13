@@ -18,7 +18,7 @@ let key: CryptoKeyPair;
 
 let jwk: JsonWebKey;
 
-let jwksFetch: ReturnType<typeof vi.fn>;
+let jwksFetch: ReturnType<typeof vi.fn<() => Promise<Response>>>;
 
 // Simulate representative key-service failures at the external boundary.
 function failJwksWith(failure: "http" | "network" | "json" | "schema"): void {
@@ -121,7 +121,11 @@ async function generateRsaKey(): Promise<CryptoKeyPair> {
 async function publicJwk(pair: CryptoKeyPair): Promise<JsonWebKey> {
   const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
 
-  if (exported instanceof ArrayBuffer) {
+  if (
+    typeof exported !== "object" ||
+    exported === null ||
+    !("kty" in exported)
+  ) {
     throw new Error("Expected a JWK");
   }
 
@@ -136,7 +140,7 @@ beforeEach(async () => {
   await env.DB.exec("DELETE FROM users");
   key = await generateRsaKey();
   jwk = await publicJwk(key);
-  jwksFetch = vi.fn(async () =>
+  jwksFetch = vi.fn<() => Promise<Response>>(async () =>
     Response.json({ keys: [{ ...jwk, kid: "primary" }] }),
   );
   vi.stubGlobal("fetch", jwksFetch);

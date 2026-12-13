@@ -128,10 +128,15 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
     const conditions: Array<SQL<unknown>> = [eq(subscriptions.userId, userId)];
 
     if (scope.type === "feed") {
-      const feed = await resolveFeedRef(scope.value!);
+      const feed =
+        scope.value === null ? null : await resolveFeedRef(scope.value);
       conditions.push(feed ? eq(items.feedId, feed.id) : sql`0 = 1`);
     } else if (scope.type === "folder") {
-      conditions.push(eq(subscriptions.folder, scope.value!));
+      conditions.push(
+        scope.value === null
+          ? sql`0 = 1`
+          : eq(subscriptions.folder, scope.value),
+      );
     } else if (scope.type === "starred") {
       conditions.push(eq(itemState.isStarred, 1));
     } else if (scope.type === "unsupported") {

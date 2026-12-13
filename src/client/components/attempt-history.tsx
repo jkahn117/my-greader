@@ -316,14 +316,16 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       variant="link"
       size="sm"
       className="h-auto p-0 text-xs"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        } catch {
-          setCopied(false);
-        }
+      onClick={() => {
+        void (async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          } catch {
+            setCopied(false);
+          }
+        })();
       }}
     >
       {copied ? "Copied" : label}
@@ -839,7 +841,9 @@ export function Results({
                 variant="outline"
                 size="sm"
                 disabled={loadingMore}
-                onClick={loadMore}
+                onClick={() => {
+                  void loadMore();
+                }}
               >
                 {loadingMore ? "Loading…" : "Older results"}
               </Button>

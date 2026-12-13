@@ -153,7 +153,7 @@ async function handleStreamItemsContents(c: HonoCtx) {
 
   const userId = c.get("userId");
 
-  let rawIds: Array<string> = [];
+  let rawIds: Array<string>;
 
   if (c.req.method === "POST") {
     const parsed = safeParse(

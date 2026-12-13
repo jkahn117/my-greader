@@ -27,7 +27,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Reads the response produced by the typed overview route under test. */
 async function overviewResponse(response: Response): Promise<OverviewResponse> {
   // SAFETY: The request targets the in-process route whose handler returns OverviewResponse.
-  return (await response.json()) as OverviewResponse;
+  return await response.json<OverviewResponse>();
 }
 
 async function fetch(path: string, init: RequestInit = {}): Promise<Response> {

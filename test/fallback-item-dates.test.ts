@@ -104,20 +104,20 @@ async function readStreams() {
   );
 
   // SAFETY: This endpoint returns the GReader stream/contents response object.
-  const contents = (await contentsResponse.json()) as {
+  const contents = await contentsResponse.json<{
     items: Array<{ id: string; title: string; published: number }>;
     continuation?: string;
-  };
+  }>();
 
   const idsResponse = await request(
     "/reader/api/0/stream/items/ids?s=user/-/state/com.google/reading-list&n=1",
   );
 
   // SAFETY: This endpoint returns the GReader stream/items/ids response object.
-  const ids = (await idsResponse.json()) as {
+  const ids = await idsResponse.json<{
     itemRefs: Array<{ id: string; timestampUsec: string }>;
     continuation?: string;
-  };
+  }>();
 
   return { contents, ids };
 }
@@ -209,18 +209,18 @@ describe("fallback Item dates", () => {
       );
 
       // SAFETY: This continuation endpoint returns the same stream/contents shape.
-      const contentsPage = (await contentsNext.json()) as {
+      const contentsPage = await contentsNext.json<{
         items: Array<{ id: string; title: string }>;
-      };
+      }>();
 
       const idsNext = await request(
         `/reader/api/0/stream/items/ids?s=user/-/state/com.google/reading-list&n=1&c=${encodeURIComponent(firstPage.ids.continuation!)}`,
       );
 
       // SAFETY: This continuation endpoint returns the same stream/items/ids shape.
-      const idsPage = (await idsNext.json()) as {
+      const idsPage = await idsNext.json<{
         itemRefs: Array<{ id: string }>;
-      };
+      }>();
 
       const allContentIds = [
         ...firstPage.contents.items.map((item) => item.id),

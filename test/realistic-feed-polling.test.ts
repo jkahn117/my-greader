@@ -6,7 +6,6 @@ import {
 import worker from "../src/index";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { safeParse, string } from "valibot";
 import { processSummary } from "../src/feed/summary-jobs";
 import { fixtureInference, fixturePage } from "../src/feed/summary-fixtures";
 import domains from "./fixtures/feeds/summary-domains.xml?raw";
@@ -85,12 +84,10 @@ async function pollResponse(
       status: "running",
     });
 
-  const parsedBody = safeParse(string(), bodyOrTransport);
-
-  // SAFETY: Rejecting the string branch of the declared union leaves a FeedTransport.
-  const transport = parsedBody.success
-    ? { get: async () => new Response(parsedBody.output, responseInit) }
-    : (bodyOrTransport as FeedTransport);
+  const transport =
+    typeof bodyOrTransport === "string"
+      ? { get: async () => new Response(bodyOrTransport, responseInit) }
+      : bodyOrTransport;
 
   const poller = createFeedPoller(
     env.DB,

@@ -68,7 +68,7 @@ function rpcDisposer(binding: RpcBinding): Disposable {
 
       const dispose = binding[Symbol.dispose];
 
-      if (dispose instanceof Function) {
+      if (typeof dispose === "function") {
         dispose.call(binding);
       }
     },

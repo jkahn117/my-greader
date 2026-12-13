@@ -41,7 +41,7 @@ async function fetchPanels(timezone = "UTC"): Promise<OverviewPanelsResponse> {
   expect(res.status).toBe(200);
 
   // SAFETY: The request targets the in-process route whose handler returns OverviewPanelsResponse.
-  return (await res.json()) as OverviewPanelsResponse;
+  return await res.json<OverviewPanelsResponse>();
 }
 
 async function seedFeed(opts: {
