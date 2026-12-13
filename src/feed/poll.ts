@@ -16,6 +16,7 @@ import { getDb } from "../lib/db";
 import { deriveItemId } from "../lib/crypto";
 import { extractReadableContent } from "../lib/readability";
 import { parseFeedLenient } from "../lib/feed-parser-fallback";
+import { readFeedResponse } from "./response-body";
 import {
   cycleRuns,
   feedPollAttempts,
@@ -993,7 +994,7 @@ export function createFeedPoller(
     let xml: string;
 
     try {
-      xml = await response.text();
+      xml = await readFeedResponse(response);
     } catch (error) {
       const errorMessage = safeDiagnostic(
         error instanceof Error ? error.message : String(error),

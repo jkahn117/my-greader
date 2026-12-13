@@ -6,11 +6,16 @@ import { logger } from "../src/lib/logger";
 import { cycleRuns, feeds, subscriptions, users } from "../src/db/schema";
 import { createFeedPoller, createPollingCycleManager } from "../src/feed/poll";
 import type { FeedToCheck, FeedTransport } from "../src/feed/poll";
+import { MAX_FEED_RESPONSE_BYTES } from "../src/feed/response-body";
 import { runFeedPollingWorkflow } from "../src/workflows/feed_polling";
 import type {
   PollingWorkflowEnv,
   WorkflowStepRunner,
 } from "../src/workflows/feed_polling";
+import {
+  feedPadding,
+  streamedFeedResponse,
+} from "./fixtures/feeds/response-stream";
 
 const EMPTY_RSS = `<?xml version="1.0"?><rss version="2.0"><channel>
   <title>Empty Feed</title><link>https://example.com</link>
@@ -126,6 +131,34 @@ async function seedAttempt(feed: FeedToCheck, cycleRunId: string) {
     triggerReason: "scheduled",
     status: "running",
   });
+}
+
+/** Seeds subscribed Feeds in due-time order so the ninth lands in the next batch. */
+async function seedDueFeeds(count: number): Promise<Array<FeedToCheck>> {
+  const dueFeeds = Array.from({ length: count }, (_, index) =>
+    feedInput(`batch-feed-${index + 1}`, { nextPollAt: index + 1 }),
+  );
+  const db = getDb(env.DB);
+  const userId = "batch-user";
+
+  await db
+    .insert(users)
+    .values({ id: userId, email: "batch@example.test", createdAt: 0 });
+  await db.insert(feeds).values(
+    dueFeeds.map(({ id, feedUrl, title, nextPollAt }) => ({
+      id,
+      feedUrl,
+      title,
+      nextPollAt,
+    })),
+  );
+  await db
+    .insert(subscriptions)
+    .values(
+      dueFeeds.map(({ id }) => ({ id: `sub-${id}`, userId, feedId: id })),
+    );
+
+  return dueFeeds;
 }
 
 interface StoredAttempt {
@@ -440,12 +473,20 @@ describe("durable Feed attempt outcomes", () => {
     expect(networkAttempt?.diagnostic).not.toContain("s".repeat(100));
   });
 
-  it("classifies response body failures without leaving the attempt running", async () => {
+  it("classifies an abort during body consumption without leaving the attempt running", async () => {
     const feed = feedInput("body-failure");
     await seedAttempt(feed, "cycle-body-failure");
-    const response = new Response(EMPTY_RSS);
-    vi.spyOn(response, "text").mockRejectedValue(
-      new Error("body stream reset"),
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("<rss>"));
+        },
+        pull(controller) {
+          controller.error(
+            new DOMException("body stream aborted", "AbortError"),
+          );
+        },
+      }),
     );
 
     const poller = createFeedPoller(
@@ -469,6 +510,7 @@ describe("durable Feed attempt outcomes", () => {
       error_class: "network",
       http_status: 200,
       parser_status: "not_attempted",
+      diagnostic: "body stream aborted",
     });
   });
 
@@ -1207,6 +1249,7 @@ describe("Cycle Run outcomes", () => {
   async function runWorkflow(
     instanceId: string,
     triggerReason: "scheduled" | "manual" | "forced",
+    step = immediateStep(),
   ) {
     await runFeedPollingWorkflow(
       workflowEnv(),
@@ -1216,9 +1259,99 @@ describe("Cycle Run outcomes", () => {
         timestamp: new Date(1_735_732_800_000),
         payload: { triggerReason },
       },
-      immediateStep(),
+      step,
     );
   }
+
+  it("records an oversized Feed failure before polling the ninth Feed in a later batch", async () => {
+    const dueFeeds = await seedDueFeeds(9);
+    const [oversizedFeed] = dueFeeds;
+    const ninthFeed = dueFeeds.at(8);
+
+    if (!ninthFeed) {
+      throw new Error("The test needs a Feed in the second batch");
+    }
+
+    const encoder = new TextEncoder();
+    const validXml = encoder.encode(ONE_ITEM_RSS);
+    const fixture = streamedFeedResponse([
+      validXml,
+      ...feedPadding(MAX_FEED_RESPONSE_BYTES - validXml.length),
+      encoder.encode(" <!-- dummy body marker -->"),
+      encoder.encode("not read"),
+    ]);
+    const cycleId = "oversized-feed-cycle";
+    const diagnostic = "Feed response exceeds the 3145728-byte limit";
+    const steps: Array<string> = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === oversizedFeed.feedUrl) {
+          return fixture.response;
+        }
+
+        return url === ninthFeed.feedUrl
+          ? new Response(ONE_ITEM_RSS)
+          : new Response(null, { status: 304 });
+      }),
+    );
+
+    await runWorkflow(
+      cycleId,
+      "scheduled",
+      stepWithBefore(async (name) => {
+        steps.push(name);
+
+        if (name === "fetch-batch-1") {
+          expect(
+            await readAttempt(`${cycleId}:${oversizedFeed.id}`),
+          ).toMatchObject({
+            outcome: "failed",
+            error_class: "network",
+            http_status: 200,
+            parser_status: "not_attempted",
+            diagnostic,
+            new_items: 0,
+          });
+          expect(fixture.cancel).toHaveBeenCalledOnce();
+        }
+      }),
+    );
+
+    expect(steps).toEqual([
+      "get-due-feeds",
+      "fetch-batch-0",
+      "fetch-batch-1",
+      "record-cycle",
+    ]);
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    expect(await readAttempt(`${cycleId}:${ninthFeed.id}`)).toMatchObject({
+      outcome: "new_items",
+      new_items: 1,
+    });
+    const db = getDb(env.DB);
+    const [failedFeed] = await db
+      .select()
+      .from(feeds)
+      .where(eq(feeds.id, oversizedFeed.id));
+    expect(failedFeed).toMatchObject({
+      lastError: diagnostic,
+      consecutiveErrors: 1,
+      lastSuccessfulPollAt: null,
+    });
+    const [cycle] = await db
+      .select()
+      .from(cycleRuns)
+      .where(eq(cycleRuns.id, cycleId));
+    expect(cycle).toMatchObject({
+      status: "completed",
+      checkedFeeds: 9,
+      failedFeeds: 1,
+      newItems: 1,
+    });
+  });
 
   it("persists a completed empty run without manufacturing Feed attempts", async () => {
     vi.stubGlobal("fetch", vi.fn());

@@ -14,6 +14,6 @@ HTML documents are not Feed content, even when HTTP status is 200 or the page em
 
 Unrecoverable XML fails without partial Item writes. Network rejection and response-body abort are exercised at the public transport interface; these tests do not prove the Workflow's real fetch deadline. Later valid content clears errors and preserves existing Items and identity.
 
-The owner approved preserving current resource policy for #39. Item content is trimmed to 50 KiB of UTF-8 without splitting a character. Large generated response bodies and Item counts are accepted and deduplicated. These workloads are regression examples, not enforced body-size or Item-count limits. There are no new caps or retry policies.
+Item content is trimmed to 50 KiB of UTF-8 without splitting a character. Large generated Feeds within the 3 MiB response budget are still accepted and deduplicated, with no separate Item-count limit. Mocked streams exercise the byte boundary and cancellation. A dummy ninth Feed verifies that an oversized response in the first batch does not stop the second batch.
 
 Repeating Polling with any successful fixture must not create duplicate Items. An unrecoverable non-Feed response remains a parse failure; later valid Polling clears Feed health errors and stores the recovered Item.
