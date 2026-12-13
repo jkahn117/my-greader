@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { useState } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { promptBytes, summaryModels } from "../../shared/summary-settings";
+import { promptBytes, selectedModel } from "../../shared/summary-settings";
 import type {
   SummaryConfiguration,
   SummaryRule,
@@ -53,7 +53,11 @@ function useSave() {
   return { pending, message, save };
 }
 
-function Settings({ settings }: { settings: SummarySettings }) {
+function Settings({
+  settings,
+  models,
+}: Pick<SummaryConfiguration, "settings" | "models">) {
+  const model = selectedModel(models, settings.model);
   const { pending, message, save } = useSave();
   return (
     <form
@@ -77,11 +81,29 @@ function Settings({ settings }: { settings: SummarySettings }) {
         />
         Enable AI summaries
       </label>
+      {!model ? (
+        <p role="alert" className="text-destructive">
+          Check AI_SUMMARY_MODELS. No valid model list is configured.
+        </p>
+      ) : (
+        model !== settings.model && (
+          <p role="alert" className="break-words text-destructive">
+            The saved model {settings.model} is unavailable. Summaries now use{" "}
+            {model}. Save settings to update your preference.
+          </p>
+        )
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="min-w-0">
           Model
-          <select name="model" className={field} defaultValue={settings.model}>
-            {summaryModels.map((model) => (
+          <select
+            key={model}
+            name="model"
+            className={field}
+            defaultValue={model}
+            disabled={!model}
+          >
+            {models.map((model) => (
               <option key={model}>{model}</option>
             ))}
           </select>
@@ -113,7 +135,7 @@ function Settings({ settings }: { settings: SummarySettings }) {
         {promptBytes} UTF-8 bytes, including two separating newlines.
       </p>
       <div className="flex items-center gap-3">
-        <Button disabled={pending}>Save settings</Button>
+        <Button disabled={pending || !model}>Save settings</Button>
         <span role="status">{message}</span>
       </div>
     </form>
@@ -297,7 +319,7 @@ export function SummariesPage({ data }: { data: SummaryConfiguration }) {
       </p>
       <Card>
         <CardContent>
-          <Settings settings={data.settings} />
+          <Settings settings={data.settings} models={data.models} />
         </CardContent>
       </Card>
       <Card>
@@ -306,8 +328,9 @@ export function SummariesPage({ data }: { data: SummaryConfiguration }) {
           <p>
             Rules match the article hostname exactly, not its subdomains. When
             both switches are on, the Worker may fetch public articles from that
-            host and send article text to Workers AI. The Item limit is not a
-            spending cap.
+            host and send article text and prompts through Cloudflare AI Gateway
+            to the selected model provider. The Item limit is not a spending
+            cap.
           </p>
           <RuleEditor />
           {data.rules.map((rule) => (

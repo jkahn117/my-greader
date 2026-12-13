@@ -19,7 +19,6 @@ import {
   maxBytes,
   strictObject,
   boolean,
-  picklist,
   number,
   safeInteger,
   minValue,
@@ -28,7 +27,7 @@ import {
   safeParse,
 } from "valibot";
 import { articleUrl } from "../feed/summaries";
-import { promptBytes, summaryModels } from "../shared/summary-settings";
+import { summaryModels, promptBytes } from "../shared/summary-settings";
 import type { SummaryConfiguration } from "../shared/summary-settings";
 import type { Variables } from "../types/context";
 
@@ -50,7 +49,7 @@ const prompt = pipe(
 );
 const settings = strictObject({
   enabled: boolean(),
-  model: picklist(summaryModels),
+  model: string(),
   dailyLimit: pipe(number(), safeInteger(), minValue(0)),
   defaultPrompt: pipe(prompt, nonEmpty()),
 });
@@ -86,8 +85,8 @@ summaryHandler.use("*", async (c, next) => {
 summaryHandler.use("*", bodyLimit({ maxSize: 32 * 1024 }));
 
 /** Read both projections at the same D1 snapshot. */
-async function configuration(db: D1Database): Promise<SummaryConfiguration> {
-  const database = getDb(db);
+async function configuration(env: Env): Promise<SummaryConfiguration> {
+  const database = getDb(env.DB);
   const now = new Date();
   const start = now.setUTCHours(0, 0, 0, 0);
   const end = now.setUTCDate(now.getUTCDate() + 1);
@@ -126,6 +125,7 @@ async function configuration(db: D1Database): Promise<SummaryConfiguration> {
   const used = new Map(usage.map((row) => [row.hostname, row.n]));
   const totals = new Map(outcomes.map((row) => [row.status, row.n]));
   return {
+    models: summaryModels(env.AI_SUMMARY_MODELS),
     activity,
     today: {
       used: usage.reduce((sum, row) => sum + row.n, 0),
@@ -148,7 +148,7 @@ async function configuration(db: D1Database): Promise<SummaryConfiguration> {
   };
 }
 
-summaryHandler.get("/", async (c) => c.json(await configuration(c.env.DB)));
+summaryHandler.get("/", async (c) => c.json(await configuration(c.env)));
 
 // Check combined UTF-8 size in the write itself, including the two separating newlines.
 summaryHandler.post("/", async (c) => {
@@ -156,7 +156,10 @@ summaryHandler.post("/", async (c) => {
     settings,
     await c.req.json<unknown>().catch(() => null),
   );
-  if (!parsed.success) {
+  if (
+    !parsed.success ||
+    !summaryModels(c.env.AI_SUMMARY_MODELS).includes(parsed.output.model)
+  ) {
     return c.json({ error: "Invalid settings" }, 400);
   }
   const { enabled, model, defaultPrompt, dailyLimit } = parsed.output;
