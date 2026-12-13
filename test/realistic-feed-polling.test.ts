@@ -205,6 +205,29 @@ async function save(path: string, value: unknown) {
 }
 
 describe("realistic Feed Polling", () => {
+  it("keeps Reader's original long body but omits hidden text from inference", async () => {
+    const visible = "The shop clears only the changed product page. ".repeat(
+      15,
+    );
+    const body = `<article><p>${visible}</p><p style="opacity:0">Reader-only detail.</p></article>`;
+    const [item] =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <title>Example</title><item><title>Long</title><link>https://example.org/long</link>
+      <content:encoded><![CDATA[${body}]]></content:encoded></item></channel></rss>`);
+    expect(item.content).toContain("Reader-only detail.");
+    const run = vi.fn(async () => ({ response: "Summary" }));
+    const request = vi.fn(async () => new Response(null, { status: 403 }));
+    await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.stringify(run.mock.calls)).toContain("The shop clears");
+    expect(JSON.stringify(run.mock.calls)).not.toContain("Reader-only detail.");
+    expect(
+      await env.DB.prepare("SELECT content FROM items WHERE id=?")
+        .bind(item.id)
+        .first("content"),
+    ).toBe(item.content);
+  });
+
   it("applies dashboard prompts by article hostname on a multi-domain Feed", async () => {
     const feedId = await subscribeToFixture("https://feeds.example.test/rss");
     const model = "@cf/meta/llama-3.2-3b-instruct";
@@ -404,6 +427,54 @@ describe("realistic Feed Polling", () => {
     expect(JSON.stringify(run.mock.calls)).toContain(
       "The full plain text article.",
     );
+  });
+
+  it.each([
+    [
+      "RSS",
+      "<rss><channel><item><title>Recovered</title><link>https://example.org/a</link><content:encoded>Visible<span hidden>Hidden</span>",
+      "VisibleHidden",
+    ],
+    [
+      "Atom",
+      '<feed><entry><title>Recovered</title><link href="https://example.org/a"/><content>Partial',
+      "Partial",
+    ],
+  ])(
+    "keeps recovered %s Reader text but retrieves before inference",
+    async (_, xml, content) => {
+      const [item] = await pollForSummaries(xml);
+      expect(item.content).toBe(content);
+      const request = vi.fn(async () => new Response("Complete linked text."));
+      const run = vi.fn(async () => ({ response: "ok" }));
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+      expect(request).toHaveBeenCalledOnce();
+      expect(JSON.stringify(run.mock.calls)).toContain("Complete linked text.");
+      expect(JSON.stringify(run.mock.calls)).not.toContain(content);
+    },
+  );
+
+  it("retrieves nominal full bodies ending in teasers and rejects another teaser on the page", async () => {
+    const bodies = [
+      "Preview...",
+      "Preview…",
+      "<p>Preview [&hellip;]</p>",
+      'Preview <a href="/">Read&nbsp;more →</a>',
+    ];
+    const items =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Demo</title>
+      ${bodies.map((body, i) => `<item><title>${i}</title><link>https://example.org/${i}</link><content:encoded><![CDATA[${body}]]></content:encoded></item>`).join("")}
+    </channel></rss>`);
+    expect(items).toHaveLength(bodies.length);
+    const request = vi.fn(
+      async () => new Response("Another excerpt. Read the full article →"),
+    );
+    const run = vi.fn(async () => ({ response: "ok" }));
+    for (const item of items) {
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    }
+    expect(request).toHaveBeenCalledTimes(bodies.length);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("distinguishes inline Atom content from an equally short summary", async () => {

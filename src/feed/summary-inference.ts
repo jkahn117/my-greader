@@ -13,6 +13,7 @@ import {
   strictTuple,
 } from "valibot";
 import { removeHiddenText } from "../lib/readability";
+import { endsInTeaser } from "./article-completeness";
 import { summaryText } from "./summaries";
 
 import { summaryModels, promptBytes } from "../shared/summary-settings";
@@ -123,7 +124,8 @@ export function prepareInference(
       page &&
       (!article ||
         article === articleText(source.content ?? "", "feed") ||
-        /^(?:access denied|please (?:log|sign) in)|(?:sign in|log in|subscribe|register) to (?:continue|read|unlock)|(?:enable|requires?) javascript|(?:continue reading|read more|…|\.\.\.)\s*$/i.test(
+        endsInTeaser(article) ||
+        /^(?:access denied|please (?:log|sign) in)|(?:sign in|log in|subscribe|register) to (?:continue|read|unlock)|(?:enable|requires?) javascript/i.test(
           article,
         ))
     ) {

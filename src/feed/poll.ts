@@ -17,6 +17,7 @@ import { getDb } from "../lib/db";
 import { deriveItemId } from "../lib/crypto";
 import { extractReadableContent } from "../lib/readability";
 import { parseFeedLenient } from "../lib/feed-parser-fallback";
+import { completeFeedBody } from "./article-completeness";
 import { articleUrl } from "./summaries";
 import { readFeedResponse } from "./response-body";
 import {
@@ -1578,23 +1579,12 @@ async function prepareItemChunks(
         raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
 
       const content = trimContent(cleaned, MAX_CONTENT_BYTES);
-      // Keep Reader's longest-field policy. A shorter full field still beats
-      // a longer description for inference, without changing items.content.
-      // Some publishers put a teaser in the nominal full-body field.
-      const tail = item.fullBody
-        ?.slice(-512)
-        .replaceAll(/<[^>]+>/g, "")
-        .trim();
-      const full =
-        item.fullBody?.trim() &&
-        !/(?:read more|continue reading|read the full (?:post|article))\s*[.→…»]*$/i.test(
-          tail ?? "",
-        )
-          ? item.fullBody
-          : null;
+      const full = completeFeedBody(item.fullBody);
+      // Reader can choose a different field or strip visibility attributes.
+      // Keep the original markup for inference only when it differs and fits.
       const alternateFeedBody =
         full &&
-        full !== raw &&
+        full !== content &&
         new TextEncoder().encode(full).length <= MAX_CONTENT_BYTES
           ? full
           : null;
@@ -1606,8 +1596,7 @@ async function prepareItemChunks(
         content,
         hostname: articleUrl(itemUrl)?.hostname.replace(/\.$/, "") ?? null,
         alternateFeedBody,
-        requiresRetrieval:
-          !alternateFeedBody && (!full || full !== raw || content !== cleaned),
+        requiresRetrieval: !alternateFeedBody && (!full || full !== content),
         author,
         publishedAt,
         fetchedAt: time,

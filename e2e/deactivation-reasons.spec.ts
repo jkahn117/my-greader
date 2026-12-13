@@ -47,6 +47,7 @@ test("explains automatic and legacy Deactivation reasons distinctly", async ({
           deactivatedReason: reason,
           legacyUncertain: reason === null,
           backloadComplete: false,
+          summaryRules: [],
         },
       }),
     );

@@ -6,6 +6,10 @@ import { inferenceResult, prepareInference } from "./summary-inference";
 import type { SummaryInput, SummarySource } from "./summary-inference";
 
 const MAX_ATTEMPTS = 3;
+const BATCH_SIZE = 100;
+const MAX_BATCHES = 10;
+const quotaFull = `(SELECT count(*) FROM item_summaries WHERE reserved_at >= ? AND reserved_at < ?)
+  >= (SELECT daily_limit FROM summary_settings WHERE id = 1)`;
 const CLAIM_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const available = `(status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))`;
@@ -21,18 +25,36 @@ interface Job extends SummarySource {
   hostname: string;
   attempts: number;
   enabled: number;
+  overLimit: number;
   requiresRetrieval: number;
 }
 
-/** The pending rows are the outbox. A lost send or expired claim remains discoverable. */
+/** Close the outbox when capacity runs out, including work not yet sent to the queue. */
+function skipExcess(db: D1Database, now: number) {
+  const day = Math.floor(now / DAY_MS) * DAY_MS;
+  return db
+    .prepare(`UPDATE item_summaries SET status = 'skipped', completed_at = ?,
+      diagnostic = 'Daily limit reached', alternate_feed_body = NULL, claim_id = NULL, claim_expires_at = NULL
+    WHERE ${quotaFull} AND reserved_at IS NULL AND attempts < ? AND ${available}`)
+    .bind(now, day, day + DAY_MS, MAX_ATTEMPTS, now);
+}
+
+/** Snapshot once: sending does not remove pending rows, and consumers may claim them mid-dispatch. */
 export async function dispatchSummaries(db: D1Database, queue: SummaryQueue) {
-  const { results } = await db
-    .prepare(`SELECT item_id FROM item_summaries WHERE ${available}
-    ORDER BY created_at, item_id LIMIT 100`)
-    .bind(Date.now())
-    .all<{ item_id: string }>();
-  if (results.length) {
-    await queue.sendBatch(results.map(({ item_id }) => ({ body: item_id })));
+  const now = Date.now();
+  const [, { results }] = await db.batch<{ item_id: string }>([
+    skipExcess(db, now),
+    db
+      .prepare(`SELECT item_id FROM item_summaries WHERE ${available}
+      ORDER BY created_at, item_id LIMIT ?`)
+      .bind(now, BATCH_SIZE * MAX_BATCHES),
+  ]);
+  for (let i = 0; i < results.length; i += BATCH_SIZE) {
+    await queue.sendBatch(
+      results
+        .slice(i, i + BATCH_SIZE)
+        .map(({ item_id }) => ({ body: item_id })),
+    );
   }
 }
 
@@ -43,6 +65,7 @@ async function claimJob(
   claim: string,
   now: number,
 ) {
+  const day = Math.floor(now / DAY_MS) * DAY_MS;
   const [, , row] = await db.batch<Job>([
     // A crash during the last attempt must not grant a fourth inference.
     db
@@ -59,12 +82,13 @@ async function claimJob(
       .prepare(`SELECT s.attempts, s.requires_retrieval AS requiresRetrieval, i.url, s.hostname,
       coalesce(s.alternate_feed_body, i.content) AS content,
       g.model, g.default_prompt AS prompt, r.prompt_extension AS extension,
-      (g.enabled = 1 AND r.enabled = 1) AS enabled
+      (g.enabled = 1 AND r.enabled = 1) AS enabled,
+      (s.reserved_at IS NULL AND ${quotaFull}) AS overLimit
       FROM item_summaries s JOIN items i ON i.id = s.item_id
       LEFT JOIN summary_settings g ON g.id = 1
       LEFT JOIN summary_rules r ON r.hostname = s.hostname
       WHERE s.item_id = ? AND s.claim_id = ?`)
-      .bind(id, claim),
+      .bind(day, day + DAY_MS, id, claim),
   ]);
   return row.results[0];
 }
@@ -78,15 +102,16 @@ async function reserve(
   now: number,
 ) {
   const day = Math.floor(now / DAY_MS) * DAY_MS;
-  const result = await db
-    .prepare(`UPDATE item_summaries SET reserved_at = coalesce(reserved_at, ?), model = ?
+  const [result] = await db.batch([
+    db
+      .prepare(`UPDATE item_summaries SET reserved_at = coalesce(reserved_at, ?), model = ?
     WHERE item_id = ? AND claim_id = ? AND claim_expires_at > ?
       AND EXISTS (SELECT 1 FROM summary_settings g JOIN summary_rules r ON r.hostname = item_summaries.hostname
         WHERE g.id = 1 AND g.enabled = 1 AND r.enabled = 1 AND g.model = ?
-          AND (item_summaries.reserved_at IS NOT NULL OR
-            (SELECT count(*) FROM item_summaries WHERE reserved_at >= ? AND reserved_at < ?) < g.daily_limit))`)
-    .bind(now, model, id, claim, now, model, day, day + DAY_MS)
-    .run();
+          AND (item_summaries.reserved_at IS NOT NULL OR NOT (${quotaFull})))`)
+      .bind(now, model, id, claim, now, model, day, day + DAY_MS),
+    skipExcess(db, now),
+  ]);
   return result.meta.changes === 1;
 }
 
@@ -135,6 +160,9 @@ export async function processSummary(
 
   if (!job.enabled) {
     return finish("skipped", "Summaries or domain rule disabled");
+  }
+  if (job.overLimit) {
+    return finish("skipped", "Daily limit reached");
   }
   const page = job.requiresRetrieval
     ? await retrieveArticle(job.url, job.hostname, fetchArticle)

@@ -30,7 +30,6 @@ export function removeHiddenText(document: Document) {
 export function extractReadableContent(html: string): string | null {
   try {
     const { document } = parseHTML(`<html><body>${html}</body></html>`);
-    removeHiddenText(document);
     const article = new Readability(document).parse();
 
     return article?.content ?? null;

@@ -143,6 +143,110 @@ it("retries temporary page failures without reserving and rejects malformed mode
   });
 });
 
+/** Fill more than one dispatch window with Items sharing a creation time. */
+async function seedBacklog() {
+  await env.DB.prepare(`WITH RECURSIVE ids(n) AS (
+    SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n < 1001
+  ) INSERT INTO items (id, feed_id) SELECT printf('%064x', n), 'feed' FROM ids`).run();
+  await env.DB.prepare(`INSERT INTO item_summaries (item_id, hostname, requires_retrieval, created_at)
+    SELECT id, 'article.test', 1, ? FROM items WHERE id LIKE '0%'`)
+    .bind(now)
+    .run();
+}
+
+/** Keep sent IDs visible without consuming the outbox during dispatch. */
+async function dispatchBatches() {
+  const batches: Array<Array<string>> = [];
+  await dispatchSummaries(env.DB, {
+    async sendBatch(messages) {
+      batches.push(Array.from(messages, ({ body }) => body));
+      return {
+        metadata: {
+          metrics: {
+            backlogCount: 0,
+            backlogBytes: 0,
+            oldestMessageTimestamp: new Date(),
+          },
+        },
+      };
+    },
+  });
+  return batches;
+}
+
+it("dispatches bounded batches once per ID and closes even unsent excess before midnight", async () => {
+  await seedBacklog();
+  await useExcerpt();
+  const batches = await dispatchBatches();
+  expect(batches).toHaveLength(10);
+  expect(batches.every((batch) => batch.length === 100)).toBe(true);
+  const sent = batches.flat();
+  expect(new Set(sent).size).toBe(1000);
+  expect(sent).not.toContain(second);
+  const run = vi.fn(async () => ({ response: "Summary" }));
+  const fetchArticle = vi.fn(
+    async () =>
+      new Response("Full article text.", {
+        headers: { "Content-Type": "text/plain" },
+      }),
+  );
+  await processSummary(env.DB, sent[0], "test", run, () => now, fetchArticle);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) FROM item_summaries WHERE status='skipped' AND reserved_at IS NULL",
+    ).first("count(*)"),
+  ).toBe(1002);
+  for (const id of [sent[100], second]) {
+    await processSummary(
+      env.DB,
+      id,
+      "test",
+      run,
+      () => now + 60_000,
+      fetchArticle,
+    );
+  }
+  expect(fetchArticle).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("checks quota before retrieval but dispatches reserved retries even at zero capacity", async () => {
+  await useExcerpt();
+  await env.DB.exec("UPDATE summary_settings SET daily_limit=0");
+  const run = vi.fn(async () => ({ response: "Summary" }));
+  const fetchArticle = vi.fn(
+    async () =>
+      new Response("Full article text.", {
+        headers: { "Content-Type": "text/plain" },
+      }),
+  );
+  await processSummary(env.DB, first, "test", run, () => now, fetchArticle);
+  expect(await stored()).toMatchObject({
+    status: "skipped",
+    reserved_at: null,
+  });
+  expect(fetchArticle).not.toHaveBeenCalled();
+  await env.DB.prepare(
+    "UPDATE item_summaries SET reserved_at=?, attempts=1 WHERE item_id=?",
+  )
+    .bind(now, second)
+    .run();
+  expect(await dispatchBatches()).toEqual([[second]]);
+  await processSummary(
+    env.DB,
+    second,
+    "test",
+    run,
+    () => now + 60_000,
+    fetchArticle,
+  );
+  expect(await stored(second)).toMatchObject({
+    status: "completed",
+    reserved_at: now,
+    attempts: 2,
+  });
+});
+
 it("reserves the last slot for exactly one concurrent Item, with no next-day backlog", async () => {
   const run = vi.fn(async () => ({
     response: "Summary",
@@ -188,6 +292,11 @@ it.each(["short", "pre-cleaned"])(
       const cleaned = extractReadableContent(long);
       expect(cleaned).toBeTruthy();
       await env.DB.prepare("UPDATE items SET content=?").bind(cleaned).run();
+      // Reader extraction may have removed visibility attributes. Polling
+      // passes the intact markup separately until the job finishes.
+      await env.DB.prepare("UPDATE item_summaries SET alternate_feed_body=?")
+        .bind(long)
+        .run();
     }
     const run = vi.fn(async () => ({
       response: " ",
@@ -263,20 +372,7 @@ it("ignores active duplicates, recovers an expired lease, and fences its stale r
     async () => {
       await processSummary(env.DB, first, "test", run, () => start + 1);
       expect(run).not.toHaveBeenCalled();
-      const sendBatch = vi.fn(async () => ({
-        metadata: {
-          metrics: {
-            backlogCount: 0,
-            backlogBytes: 0,
-            oldestMessageTimestamp: new Date(),
-          },
-        },
-      }));
-      await dispatchSummaries(env.DB, { sendBatch });
-      expect(sendBatch).toHaveBeenCalledWith([
-        { body: first },
-        { body: second },
-      ]);
+      expect(await dispatchBatches()).toEqual([[first]]);
       await processSummary(env.DB, first, "test", run);
       return { response: "Stale" };
     },
@@ -347,6 +443,9 @@ it("stops before reservation for disabled rules and oversized text", async () =>
 
 it("reports today's reservations separately from outcomes across UTC midnight", async () => {
   const today = new Date().setUTCHours(0, 0, 0, 0);
+  await env.DB.prepare("DELETE FROM item_summaries WHERE item_id=?")
+    .bind(second)
+    .run();
   await processSummary(
     env.DB,
     first,
@@ -366,6 +465,13 @@ it("reports today's reservations separately from outcomes across UTC midnight", 
     }),
     () => today,
   );
+  // Only new work can use today's capacity after yesterday's last reservation.
+  await getDb(env.DB).insert(itemSummaries).values({
+    itemId: second,
+    hostname: "article.test",
+    requiresRetrieval: 0,
+    createdAt: today,
+  });
   await processSummary(
     env.DB,
     second,
