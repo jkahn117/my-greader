@@ -1,26 +1,15 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { array, literal, minLength, object, parse, pipe } from "valibot";
+import { databaseId, localD1 } from "./local-d1.ts";
 
-// All browser tests share one isolated local D1 instance; reseed before mutations.
+/** Seed the isolated browser-test database before mutating it. */
 export function seed(
   file: "seed-feeds.sql" | "seed-tokens.sql" | "seed-invalid-feed.sql",
 ) {
-  execFileSync(
-    "pnpm",
-    [
-      "exec",
-      "wrangler",
-      "d1",
-      "execute",
-      "rss-reader",
-      "--local",
-      "--persist-to",
-      ".wrangler/e2e",
-      "--config",
-      "wrangler.jsonc",
-      "--file",
-      fileURLToPath(new URL(file, import.meta.url)),
-    ],
-    { stdio: "pipe", env: process.env },
+  const sql = readFileSync(new URL(file, import.meta.url), "utf8");
+  const result = localD1(["raw", databaseId, `--sql=${sql}`]);
+  parse(
+    pipe(array(object({ success: literal(true) })), minLength(1)),
+    JSON.parse(result),
   );
 }

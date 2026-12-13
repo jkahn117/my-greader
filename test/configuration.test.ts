@@ -1,96 +1,59 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import {
-  array,
-  boolean,
-  number,
-  object,
-  optional,
-  parse,
-  string,
-} from "valibot";
+import config from "../cloudflare.config";
 import { FeedPollingWorkflow } from "../src/index";
 
-// Keep assertions limited to configuration that controls dispatch or required capabilities.
-const configuration = parse(
-  object({
-    main: string(),
-    triggers: object({ crons: array(string()) }),
-    workflows: array(object({ binding: string(), class_name: string() })),
-    d1_databases: array(object({ binding: string() })),
-    analytics_engine_datasets: array(object({ binding: string() })),
-    ratelimits: array(
-      object({
-        name: string(),
-        namespace_id: string(),
-        simple: object({ limit: number(), period: number() }),
-      }),
-    ),
-    secrets: object({ required: array(string()) }),
-    observability: object({
-      enabled: boolean(),
-      redact_query_string: optional(boolean()),
-      logs: optional(object({ head_sampling_rate: number() })),
-      traces: object({
-        enabled: boolean(),
-        head_sampling_rate: optional(number()),
-      }),
-    }),
-  }),
-  JSON.parse(env.TEST_WRANGLER_CONFIG),
-);
+const { worker } = config;
 
 describe("consequential Worker configuration", () => {
   it("redacts platform request queries and samples logs independently of traces", () => {
-    expect(configuration.observability).toMatchObject({
+    expect(worker.observability).toEqual({
       enabled: true,
-      redact_query_string: true,
-      logs: { head_sampling_rate: 1 },
-      traces: { enabled: true, head_sampling_rate: 0.05 },
+      redactQueryString: true,
+      logs: { headSamplingRate: 1 },
+      traces: { enabled: true, headSamplingRate: 0.05 },
     });
   });
 
+  it("routes Reader and dashboard APIs to the Worker before the SPA fallback", () => {
+    expect(worker.assets).toEqual({
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: [
+        "/",
+        "/app/api/*",
+        "/reader/*",
+        "/api/*",
+        "/accounts/*",
+        "/auth/*",
+      ],
+    });
+    expect(worker.workersDev).toBe(false);
+    expect(worker.previewUrls).toBe(false);
+  });
+
   it("configures exactly the schedules exercised by scheduled dispatch tests", () => {
-    expect(configuration.triggers.crons.toSorted()).toEqual([
-      "*/30 * * * *",
-      "0 3 * * 1",
+    expect(worker.triggers).toEqual([
+      { type: "scheduled", schedule: "*/30 * * * *" },
+      { type: "scheduled", schedule: "0 3 * * 1" },
     ]);
   });
 
-  it("registers the Polling binding with an exported Workflow class", () => {
-    const registrations = configuration.workflows.filter(
-      (workflow) => workflow.binding === "FEED_POLLING_WORKFLOW",
-    );
-
-    expect(configuration.main).toBe("./src/index.tsx");
-    expect(registrations).toEqual([
-      { binding: "FEED_POLLING_WORKFLOW", class_name: "FeedPollingWorkflow" },
-    ]);
+  it("registers the named Polling Workflow", () => {
+    expect(worker.exports).toEqual({
+      FeedPollingWorkflow: { type: "workflow", name: "feed-polling" },
+    });
     expect(FeedPollingWorkflow).toBeTypeOf("function");
-    expect(env.FEED_POLLING_WORKFLOW.create).toBeTypeOf("function");
   });
 
   it("declares required storage, analytics, login, and Access bindings", () => {
-    expect(
-      configuration.d1_databases.map((database) => database.binding),
-    ).toContain("DB");
-    expect(
-      configuration.analytics_engine_datasets.map((dataset) => dataset.binding),
-    ).toContain("ANALYTICS");
-    expect(
-      configuration.ratelimits.filter(
-        (limiter) => limiter.name === "LOGIN_RATE_LIMITER",
-      ),
-    ).toEqual([
-      {
-        name: "LOGIN_RATE_LIMITER",
-        namespace_id: expect.stringMatching(/^\d+$/),
-        simple: { limit: 5, period: 60 },
-      },
-    ]);
-    expect(configuration.secrets.required).toEqual(
-      expect.arrayContaining(["CF_ACCESS_AUD", "CF_ACCESS_ISSUER"]),
-    );
+    expect(worker.env.LOGIN_RATE_LIMITER).toEqual({
+      type: "rate-limit",
+      namespace: "1001",
+      simple: { limit: 5, period: 60 },
+    });
+    expect(worker.env.CF_ACCESS_AUD).toEqual({ type: "secret" });
+    expect(worker.env.CF_ACCESS_ISSUER).toEqual({ type: "secret" });
+    expect(worker.env).not.toHaveProperty("DEV_MODE");
     expect(env.DB.prepare).toBeTypeOf("function");
     expect(env.ANALYTICS.writeDataPoint).toBeTypeOf("function");
     expect(env.LOGIN_RATE_LIMITER.limit).toBeTypeOf("function");

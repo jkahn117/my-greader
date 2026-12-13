@@ -1,10 +1,12 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import {
   createExecutionContext,
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { object, parse, string } from "valibot";
 import worker from "../src/index";
+import { scheduled } from "../src/handlers/cron";
 import { getDb } from "../src/lib/db";
 import {
   apiTokens,
@@ -148,19 +150,14 @@ async function persistedCleanupState() {
   };
 }
 
-let create: ReturnType<typeof vi.fn<Env["FEED_POLLING_WORKFLOW"]["create"]>>;
-
-let bindings: Env;
+let create: ReturnType<
+  typeof vi.fn<Cloudflare.Exports["FeedPollingWorkflow"]["create"]>
+>;
 
 /** Builds the creation-only Workflow result observed by the cron adapter. */
 function recordedWorkflowInstance(): WorkflowInstance {
   // SAFETY: The cron adapter only reads the instance ID; every operational method is outside this fake's boundary.
   return { id: "recorded-workflow" } as WorkflowInstance;
-}
-
-// Fail loudly if dispatch expands beyond the agreed creation-only boundary.
-async function unsupportedWorkflowOperation(): Promise<never> {
-  throw new Error("Only Workflow creation is supported by this recording fake");
 }
 
 beforeEach(async () => {
@@ -173,16 +170,6 @@ beforeEach(async () => {
   await env.DB.exec("DELETE FROM api_tokens");
   await env.DB.exec("DELETE FROM users");
   create = vi.fn(async () => recordedWorkflowInstance());
-  bindings = {
-    ...env,
-    // Only creation is used at this boundary; the fake does not execute a Workflow.
-    FEED_POLLING_WORKFLOW: {
-      create,
-      get: unsupportedWorkflowOperation,
-      createBatch: unsupportedWorkflowOperation,
-      deleteBatch: unsupportedWorkflowOperation,
-    },
-  };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -195,7 +182,7 @@ describe("scheduled Worker dispatch", () => {
       await seedCleanupJourney();
       const before = await persistedCleanupState();
 
-      await worker.scheduled({ cron }, bindings);
+      await scheduled({ cron }, env, { create });
 
       expect(create).not.toHaveBeenCalled();
       expect(await persistedCleanupState()).toEqual(before);
@@ -206,7 +193,7 @@ describe("scheduled Worker dispatch", () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     await seedCleanupJourney();
 
-    await worker.scheduled({ cron: "0 3 * * 1" }, bindings);
+    await scheduled({ cron: "0 3 * * 1" }, env, { create });
 
     const state = await persistedCleanupState();
     expect(state.tokens.map((token) => token.id)).toEqual([
@@ -266,20 +253,22 @@ describe("scheduled Worker dispatch", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ force: true }),
       }),
-      bindings,
+      env,
       context,
     );
 
     await waitOnExecutionContext(context);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      triggered: true,
-      forced: true,
+    const body: unknown = await response.json();
+    expect(body).toMatchObject({ triggered: true, forced: true });
+    const { instanceId } = parse(object({ instanceId: string() }), body);
+    const instance = await exports.FeedPollingWorkflow.get(instanceId);
+    await vi.waitFor(async () => {
+      expect(await instance.status()).toMatchObject({ status: "complete" });
     });
-    expect(create).toHaveBeenCalledExactlyOnceWith({
-      params: { triggerReason: "forced" },
-    });
+    const cycles = await getDb(env.DB).select().from(cycleRuns);
+    expect(cycles).toMatchObject([{ id: instanceId, triggerReason: "forced" }]);
   });
 
   it("awaits one scheduled Workflow creation before completing", async () => {
@@ -287,11 +276,11 @@ describe("scheduled Worker dispatch", () => {
     create.mockReturnValue(creation.promise);
     let completed = false;
 
-    const dispatch = worker
-      .scheduled({ cron: "*/30 * * * *" }, bindings)
-      .then(() => {
+    const dispatch = scheduled({ cron: "*/30 * * * *" }, env, { create }).then(
+      () => {
         completed = true;
-      });
+      },
+    );
 
     try {
       // Let an incorrectly unawaited dispatch settle without releasing creation.
@@ -314,7 +303,7 @@ describe("scheduled Worker dispatch", () => {
     create.mockRejectedValue(failure);
 
     await expect(
-      worker.scheduled({ cron: "*/30 * * * *" }, bindings),
+      scheduled({ cron: "*/30 * * * *" }, env, { create }),
     ).rejects.toBe(failure);
 
     expect(create).toHaveBeenCalledExactlyOnceWith({

@@ -15,29 +15,30 @@ The Worker uses Hono for HTTP APIs. The management dashboard is a React SPA buil
 
 ## Fresh deployment
 
-You’ll need a Cloudflare account, a domain managed in Cloudflare DNS, and Node.js with pnpm. The steps below assume the repository’s `wrangler.jsonc` is configured for your account and domain.
+You’ll need a Cloudflare account, a domain managed in Cloudflare DNS, and Node.js with pnpm. The steps below create or update Cloudflare resources. Use [Local development](#local-development) if you only want to run the app locally.
 
 ### 1. Configure your Worker and database
 
-Edit `wrangler.jsonc`:
+Edit [`cloudflare.config.ts`](cloudflare.config.ts):
 
-- Set a unique Worker `name`.
-- Set the D1 `database_name` and replace `database_id` with the ID created below.
-- Set the custom-domain `zone_name` and `pattern` to your domain and desired hostname (for example, `example.com` and `reader.example.com`). The hostname must be in a Cloudflare-managed zone.
+- Set a unique `worker.name`.
+- Set the `DB` binding's name and update its ID after creating the database below.
+- Set the production hostname in `worker.domains`, for example `reader.example.com`. The hostname must be in a Cloudflare-managed zone.
 - Set `CF_ACCOUNT_ID` and, if desired, `DISPLAY_TIMEZONE`.
-- Set `LOGIN_RATE_LIMITER.namespace_id` to a unique value in your Cloudflare account.
+- Set the `LOGIN_RATE_LIMITER` namespace to a unique value in your Cloudflare account.
 
 Install dependencies and create the production database:
 
 ```bash
-pnpm install
-pnpm wrangler d1 create rss-reader
+pnpm install --frozen-lockfile
+pnpm exec cf auth login
+pnpm exec cf d1 create --name rss-reader
 ```
 
-Copy the returned database ID into `wrangler.jsonc`. Apply the schema:
+Copy the returned database ID into the `DB` binding. Apply the schema to the remote database. `cf d1 migrations apply` is remote unless you pass `--local`.
 
 ```bash
-pnpm wrangler d1 migrations apply rss-reader --remote
+pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
 ```
 
 ### 2. Add the Worker domain and Cloudflare Access
@@ -60,11 +61,11 @@ Create a temporary JSON file containing the required Access secrets and, optiona
 }
 ```
 
-Keep this file out of version control and remove it after uploading. To enable optional Analytics Engine dashboard queries, add `CF_API_TOKEN` to the JSON with a Cloudflare API token that has **Account Analytics Read** permission. Otherwise, leave it out entirely. Upload the secrets and deploy:
+Keep this file out of version control and remove it after deploying. To enable optional Analytics Engine dashboard queries, add `CF_API_TOKEN` to the JSON with a Cloudflare API token that has **Account Analytics Read** permission. Otherwise, leave it out. Pass the file when deploying:
 
 ```bash
-pnpm wrangler secret bulk <path-to-secrets.json>
-pnpm deploy
+pnpm build
+pnpm exec cf deploy --prebuilt --secrets-file <path-to-secrets.json>
 ```
 
 The deploy provisions the custom Worker domain and DNS record. After deployment, open the dashboard hostname and confirm Access login works.
@@ -94,22 +95,22 @@ The former server-rendered `/app/metrics` and `/app/timeline` pages and top-leve
 
 ## Updating an existing deployment
 
-Back up the production D1 database and review pending SQL migrations before updating. The combined release keeps the ordered `drizzle/*.sql` migrations from `next`; do not substitute migrations from the original React branch. Apply pending migrations before deploying the new Worker:
+Back up production D1 and review pending SQL migrations before updating. Keep the existing database UUID and the ordered `drizzle/*.sql` files. `cf` still uses `d1_migrations` to track applied files. Keep the existing Worker and Workflow names so the deploy updates them in place. Apply pending migrations before deploying the Worker:
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm check
-pnpm wrangler d1 migrations apply rss-reader --remote
+pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
 pnpm deploy
 ```
 
-`pnpm deploy` builds both the React client (`dist/client`) and Worker (`dist/my_greader`) before deployment. Keep the hostname-wide Access application: it must cover `/app`, `/app/api/*`, and client assets, not just the old management paths. Keep reader bypass policies narrowly scoped to the reader routes, never `/api/*` or `/app/api/*`. Confirm both Access login and Current sync after deployment. These are operator steps, not an indication that this release has passed its checks.
+`pnpm deploy` builds the React client and Worker together, then deploys the `.cloudflare/output/` build. Existing Worker secrets are retained. Keep the hostname-wide Access application: it must cover `/app`, `/app/api/*`, and client assets, not just the old management paths. Keep reader bypass policies narrowly scoped to the reader routes, never `/api/*` or `/app/api/*`. Confirm both Access login and Current sync after deployment. These are operator steps, not an indication that this release has passed its checks.
 
 ## Polling and retention
 
 A scheduled Workflow checks feeds every 30 minutes. It processes eligible feeds in bounded batches, so the feed count is not limited to one cron invocation. Feeds with new articles are checked sooner; quiet feeds back off gradually, while rate limits and feed-provided timing hints are respected. Repeated errors can deactivate a feed, with the reason visible in the dashboard.
 
-A weekly cleanup on Mondays at 03:00 UTC removes unstarred Items fetched more than 30 days ago by default and expires polling history after 90 days. Starred Items are retained. Cleanup is bounded; logs warn when eligible backlog remains. See [architecture](docs/architecture.md#request-and-polling-flow) for batch limits and history handling. Revoked API Tokens are removed after at least seven days. Set `ITEM_RETENTION_DAYS` in `wrangler.jsonc` to change Item retention. Set `ANALYTICS_ENABLED` to `"false"` to disable Analytics Engine writes and queries; core dashboard data remains available from D1.
+A weekly cleanup on Mondays at 03:00 UTC removes unstarred Items fetched more than 30 days ago by default and expires polling history after 90 days. Starred Items are retained. Cleanup is bounded; logs warn when eligible backlog remains. See [architecture](docs/architecture.md#request-and-polling-flow) for batch limits and history handling. Revoked API Tokens are removed after at least seven days. Set `ITEM_RETENTION_DAYS` in `cloudflare.config.ts` to change Item retention. Set `ANALYTICS_ENABLED` to `"false"` to disable Analytics Engine writes and queries; core dashboard data remains available from D1.
 
 ## Verify request observability
 
@@ -120,33 +121,32 @@ Follow [the operations runbook](docs/operator/operations.md) for post-deployment
 ## Local development
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 cp .dev.vars.sample .dev.vars
-pnpm wrangler d1 migrations apply rss-reader --local
+pnpm exec cf d1 migrations apply <DATABASE_ID> --local --dir drizzle
 pnpm dev
 ```
 
-Use Node.js 24.11 or newer on the Node 24 LTS line, as CI does. The pnpm scripts use the project's Vite+ install. You don't need a global `vp`.
+Use the UUID from the `DB` binding in `cloudflare.config.ts`. `--local` uses `.cloudflare/state/` and does not touch Cloudflare. `cf` does not pick up an old `.wrangler/state/` store automatically. Use Node.js 24.11 or newer on the Node 24 LTS line, as CI does. You do not need global `cf` or `vp` installs.
 
 `pnpm dev` supplies `DEV_MODE=true` through a serve-only Vite override to bypass Access JWT verification locally. Production builds do not include this override. Never set `DEV_MODE` in production. Run `pnpm dev:css` in a separate terminal for CSS watch mode.
 
 ## Checks and useful commands
 
 ```bash
+pnpm cf-typegen    # generate types before lint and typecheck on a clean checkout
 pnpm lint          # lint source and tests
 pnpm test          # run both test modes
 pnpm typecheck     # TypeScript checks
 pnpm build         # CSS + React client + Worker production build
 pnpm check         # lint, test, typecheck, and build
 pnpm format:check  # check formatting without writing files
-pnpm test:browser  # Playwright acceptance tests against the local Vite server
+pnpm test:browser  # build and run Playwright against the local Worker and client
 ```
 
-Browser tests automatically apply migrations in the isolated `.wrangler/e2e` store and supply local-only authentication overrides. Vitest applies migrations in its own isolated D1 stores. The required CI workflow installs Chromium and runs the browser suite against the built Worker with `PLAYWRIGHT_BUILD=1`. `pnpm dev` runs Vite with the Cloudflare plugin, not a separate frontend service.
+Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite without deploying. Vitest uses separate local D1 stores in its development and production-auth modes.
 
-Vite+ reads lint and format settings from `vite.config.ts`. Lint uses the Cloudflare Oxlint preset. Wrangler still handles deployment and bindings.
-
-Other commands: `pnpm cf-typegen` regenerates Wrangler binding types, `pnpm studio` opens Drizzle Studio for local D1, and `pnpm format` formats TypeScript files.
+`pnpm dev` delegates to Vite through `cf`. `pnpm cf-typegen` writes `.cloudflare/types/index.d.ts` from the project config. Vite+ reads lint and format settings from `vite.config.ts`. `pnpm studio` opens Drizzle Studio for the default local D1 store. `pnpm format` formats TypeScript files.
 
 ## Documentation by task
 

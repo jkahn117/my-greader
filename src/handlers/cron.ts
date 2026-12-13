@@ -7,17 +7,20 @@ import { createRetentionManager } from "../feed/retention";
 // Entry point — dispatches on cron schedule string
 // ---------------------------------------------------------------------------
 
-export type CronEnv = Pick<Env, "DB" | "FEED_POLLING_WORKFLOW"> & {
+type CronEnv = Pick<Env, "DB"> & {
   ITEM_RETENTION_DAYS: string;
 };
+
+type PollingWorkflow = Pick<Cloudflare.Exports["FeedPollingWorkflow"], "create">;
 
 export async function scheduled(
   event: Pick<ScheduledEvent, "cron">,
   env: CronEnv,
+  workflow: PollingWorkflow,
 ): Promise<void> {
   switch (event.cron) {
     case "*/30 * * * *":
-      await triggerFeedPollingWorkflow(env);
+      await triggerFeedPollingWorkflow(workflow);
 
       return;
     case "0 3 * * 1":
@@ -34,7 +37,7 @@ export async function scheduled(
 // ---------------------------------------------------------------------------
 
 export async function triggerFeedPollingWorkflow(
-  env: Pick<CronEnv, "FEED_POLLING_WORKFLOW">,
+  workflow: PollingWorkflow,
   triggerReason: PollTriggerReason = "scheduled",
 ): Promise<string> {
   const logger = createLogger({
@@ -44,7 +47,7 @@ export async function triggerFeedPollingWorkflow(
         : "triggerFeedPollingWorkflow",
   });
 
-  const instance = await env.FEED_POLLING_WORKFLOW.create({
+  const instance = await workflow.create({
     params: { triggerReason },
   });
 

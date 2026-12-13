@@ -1,12 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Browser acceptance layer for the React management client.
-// Runs against Vite + miniflare, or the built Worker with PLAYWRIGHT_BUILD=1.
-// Auth bypass is supplied only to the local test server, never a deploy build.
-const serverCommand =
-  process.env.PLAYWRIGHT_BUILD === "1"
-    ? "pnpm build && pnpm exec wrangler dev --config dist/my_greader/wrangler.json --local --port 5176 --local-upstream localhost:5176 --persist-to .wrangler/e2e --var DEV_MODE:true --var ANALYTICS_ENABLED:false"
-    : "pnpm build:css && pnpm exec vp dev --mode e2e --port 5176 --strictPort";
+// Browser acceptance tests run the production bundle with local-only fixtures.
 
 export default defineConfig({
   testDir: "./e2e",
@@ -16,7 +10,7 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: "http://localhost:5176" },
   webServer: {
-    command: `pnpm exec wrangler d1 migrations apply rss-reader --local --persist-to .wrangler/e2e --config wrangler.jsonc && ${serverCommand}`,
+    command: "node e2e/serve-built.ts",
     url: "http://localhost:5176/app/overview",
     reuseExistingServer: false,
     timeout: 180_000,

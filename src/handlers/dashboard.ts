@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import { Hono } from "hono";
 import {
   boolean,
@@ -680,7 +681,9 @@ handler.post("/app/api/import", async (c) => {
 
   // Kick a poll so newly added feeds populate promptly
   if (imported > 0) {
-    c.executionCtx.waitUntil(triggerFeedPollingWorkflow(c.env));
+    c.executionCtx.waitUntil(
+      triggerFeedPollingWorkflow(exports.FeedPollingWorkflow),
+    );
   }
 
   const response: ImportResponse = { imported, duplicates, errors };
@@ -720,7 +723,7 @@ handler.post("/app/api/feeds/sync", async (c) => {
 
   try {
     const instanceId = await triggerFeedPollingWorkflow(
-      c.env,
+      exports.FeedPollingWorkflow,
       force ? "forced" : "manual",
     );
 

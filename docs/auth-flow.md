@@ -120,7 +120,7 @@ the Worker fails closed with `503 Authentication unavailable` and logs a
 structured error without platform exception details.
 
 An absent binding retains the existing optional runtime behavior, proceeding
-with authentication. A focused test of `wrangler.jsonc` requires the production
+with authentication. A focused test of `cloudflare.config.ts` requires the production
 binding and its intended limit so configuration omissions fail the local/CI gate.
 Local tests verify adapter decisions, not Cloudflare's distributed enforcement.
 

@@ -13,6 +13,8 @@ dist-server/
 # deps
 node_modules/
 .wrangler
+.cloudflare/
+.cache/cf-investigation/
 
 # env
 .env

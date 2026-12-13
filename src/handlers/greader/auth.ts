@@ -33,7 +33,7 @@ auth.post("/accounts/ClientLogin", async (c) => {
     path: c.req.path,
   });
 
-  // Rate limit by client IP — 5 attempts per 60s (see wrangler.jsonc)
+  // Rate limit by client IP: 5 attempts per 60s (see cloudflare.config.ts).
   const ip = c.req.header("cf-connecting-ip") ?? "unknown";
 
   if (c.env.LOGIN_RATE_LIMITER) {

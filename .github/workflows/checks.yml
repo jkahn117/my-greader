@@ -14,6 +14,8 @@ jobs:
     name: quality
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CF_SEND_TELEMETRY: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,8 +32,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint
-        run: pnpm lint
+      - name: Generate Worker types
+        run: pnpm cf-typegen
 
       - name: Test
         run: pnpm test
@@ -46,4 +48,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run browser acceptance tests against built Worker
-        run: PLAYWRIGHT_BUILD=1 pnpm test:browser
+        run: pnpm exec playwright test
+
+      - name: Lint
+        run: pnpm lint

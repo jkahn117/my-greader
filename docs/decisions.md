@@ -10,7 +10,7 @@ The first five entries preserve the former ADRs. Their date is when those record
 The service runs on Cloudflare Workers with D1 rather than a VPS or container-hosted reader such as FreshRSS or Miniflux. This keeps the runtime, database, scheduled work, and static assets on the existing Cloudflare platform, avoiding a separate server to operate. The trade-off is designing around Workers and D1 execution limits.
 
 Revisit when: Workers or D1 limits prevent meeting the application's requirements.
-Refs: [Worker configuration](../wrangler.jsonc), [architecture](architecture.md)
+Refs: [Worker configuration](../cloudflare.config.ts), [architecture](architecture.md)
 
 ## Protocol: Google Reader through FreshRSS-compatible sync
 2026-10-03 · accepted
