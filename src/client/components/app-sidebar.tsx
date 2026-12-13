@@ -9,6 +9,7 @@ export const NAV_ITEMS = [
   { to: "/overview", label: "Overview" },
   { to: "/feeds", label: "Feeds" },
   { to: "/reading", label: "Reading" },
+  { to: "/summaries", label: "Summaries" },
   { to: "/access", label: "Access" },
 ] as const;
 

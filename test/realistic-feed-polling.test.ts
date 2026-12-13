@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { safeParse, string } from "valibot";
 import { processSummary } from "../src/feed/summary-jobs";
+import domains from "./fixtures/feeds/summary-domains.xml?raw";
 import excerptFeed from "./fixtures/feeds/summary-excerpts.xml?raw";
 import articlePage from "./fixtures/summary-article.html?raw";
 import { createRetentionManager } from "../src/feed/retention";
@@ -184,7 +185,84 @@ async function pollForSummaries(body: string) {
   return storedItems(feedId);
 }
 
+async function save(path: string, value: unknown) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("http://localhost/app/api/summaries" + path, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(value),
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+}
+
 describe("realistic Feed Polling", () => {
+  it("applies dashboard prompts by article hostname on a multi-domain Feed", async () => {
+    const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+    const model = "@cf/meta/llama-3.2-3b-instruct";
+    await save("", {
+      enabled: true,
+      model,
+      defaultPrompt: "Explain.",
+      dailyLimit: 5,
+    });
+    const rules = [
+      {
+        hostname: "blog.cloudflare.com",
+        promptExtension: "Show customer impact.",
+      },
+      { hostname: "flaviocopes.com", promptExtension: "Keep it short." },
+    ];
+    for (const rule of rules) {
+      await save("/rules", { ...rule, previous: null, enabled: true });
+    }
+    await pollResponse(feedId, 1, domains);
+    const articles = await storedItems(feedId);
+    expect(articles).toHaveLength(2);
+    for (const [index, item] of articles.entries()) {
+      const run = vi.fn(async () => ({ response: "Summary" }));
+      await processSummary(env.DB, item.id, "fixture", run);
+      expect(run).toHaveBeenCalledWith(
+        model,
+        expect.objectContaining({
+          messages: [
+            {
+              role: "system",
+              content: "Explain.\n\n" + rules[index].promptExtension,
+            },
+            expect.objectContaining({ role: "user" }),
+          ],
+        }),
+        expect.anything(),
+      );
+    }
+    await save("/rules", {
+      ...rules[1],
+      previous: rules[1].hostname,
+      enabled: false,
+    });
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request("http://localhost/app/api/feeds/" + feedId),
+      env,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(await response.json()).toMatchObject({
+      summaryRules: [
+        { hostname: rules[0].hostname, enabled: true },
+        { hostname: rules[1].hostname, enabled: false },
+      ],
+    });
+  });
+
   it("summarizes the downloaded article, never the excerpt, and keeps the inaccessible Item original", async () => {
     const original = await pollForSummaries(excerptFeed);
     await getDb(env.DB)
@@ -303,10 +381,19 @@ describe("realistic Feed Polling", () => {
     });
     const old = article("old", "blog.example.test");
     await pollResponse(feedId, 1, rss(old));
-    await env.DB.exec("UPDATE summary_settings SET enabled = 1");
-    await env.DB.exec(
-      "INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('blog.example.test', 1, 1, 1)",
-    );
+    const settings = {
+      enabled: true,
+      model: "@cf/meta/llama-3.2-3b-instruct",
+      defaultPrompt: "Explain it.",
+      dailyLimit: 25,
+    };
+    const rule = {
+      hostname: "blog.example.test",
+      enabled: true,
+      promptExtension: "Give examples.",
+    };
+    await save("", settings);
+    await save("/rules", { ...rule, previous: null });
     const body = rss(
       old +
         article("new", "BLOG.example.test.") +
@@ -358,11 +445,23 @@ describe("realistic Feed Polling", () => {
     );
     await pollResponse(feedId, 3, body);
     await checkBoth(rendered);
-    for (const table of ["summary_settings", "summary_rules"]) {
-      await env.DB.exec(`UPDATE ${table} SET enabled = 0`);
-      await checkBoth("Original");
-      await env.DB.exec(`UPDATE ${table} SET enabled = 1`);
-    }
+    await save("", { ...settings, enabled: false });
+    await checkBoth("Original");
+    await save("", settings);
+    await checkBoth(rendered);
+    await save("/rules", { ...rule, previous: rule.hostname, enabled: false });
+    await checkBoth("Original");
+    await save("/rules", {
+      ...rule,
+      previous: rule.hostname,
+      promptExtension: "New instructions.",
+    });
+    await checkBoth(rendered);
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM item_summaries").first(
+        "n",
+      ),
+    ).toBe(1);
     for (const status of ["failed", "skipped", "pending"]) {
       await env.DB.prepare("UPDATE item_summaries SET status = ?")
         .bind(status)

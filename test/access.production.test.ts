@@ -259,6 +259,26 @@ describe("production Access through protected Worker requests", () => {
     ]);
   });
 
+  it.each(["GET", "POST"])(
+    "requires Access for summary %s requests",
+    async (method) => {
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(
+        new Request("http://localhost/app/api/summaries", {
+          method,
+          headers: {
+            Origin: "http://localhost",
+            "Content-Type": "application/json",
+          },
+        }),
+        env,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(401);
+    },
+  );
+
   it("rejects a missing assertion without contacting JWKS or provisioning", async () => {
     expect(env.DEV_MODE).toBe("false");
     const response = await request();

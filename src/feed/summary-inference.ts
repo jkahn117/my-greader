@@ -15,11 +15,9 @@ import {
 import { removeHiddenText } from "../lib/readability";
 import { summaryText } from "./summaries";
 
-// Only models with the Workers AI messages/response contract verified for this adapter.
-const models = new Set([
-  "@cf/meta/llama-3.1-8b-instruct-fp8",
-  "@cf/meta/llama-3.2-3b-instruct",
-]);
+import { summaryModels, promptBytes } from "../shared/summary-settings";
+
+const models = new Set<string>(summaryModels);
 const tokens = optional(pipe(number(), integer(), minValue(0)));
 const responseSchema = object({
   response: string(),
@@ -140,7 +138,7 @@ export function prepareInference(
   const encoder = new TextEncoder();
   if (
     encoder.encode(article).length > 24_000 ||
-    encoder.encode(instructions).length > 4000
+    encoder.encode(instructions).length > promptBytes
   ) {
     return { error: "Article or prompt exceeds input limit" };
   }

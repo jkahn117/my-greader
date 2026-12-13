@@ -154,6 +154,7 @@ export interface FeedsResponse {
 
 /** GET /app/api/feeds/:feedId — current-state detail for one subscription. */
 export interface FeedDetailResponse extends FeedListItem {
+  summaryRules: Array<{ hostname: string; enabled: boolean }>;
   /** True once the feed has completed at least one successful check —
    *  the initial ingest is done; false while it's still pending. */
   backloadComplete: boolean;

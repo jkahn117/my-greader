@@ -46,6 +46,21 @@ Expect one `completed` row with `Local fixture summary` and one `skipped` row wi
 pnpm test:development test/summary-jobs.test.ts
 ```
 
+## Edit rules for a multi-domain Feed
+
+Use the full-article demo above with a fresh store. Omit the two SQL statements that set the daily limit and add the rule. Change `summary-full.xml` to `summary-domains.xml` in the Feed URL.
+
+Before triggering polling, open `/app/summaries`, enable summaries, set the daily limit to at least two and save. Add two enabled rules:
+
+- `blog.cloudflare.com`: Explain the customer impact with an example.
+- `flaviocopes.com`: Tell the main points as a short story.
+
+Trigger polling. On `/app/feeds/demo`, follow each hostname to its rule. Disable one and return to Feed detail to check its status. The local model returns fixed text. To verify the separate model inputs and the original content on subsequent Reader requests, run:
+
+```sh
+pnpm test:development test/realistic-feed-polling.test.ts -t 'multi-domain|switches both'
+```
+
 ## Compare a retrieved article with a restricted page
 
 Start the same loopback fixture server as above. In a fresh checkout, copy the sample development variables, migrate local D1 and seed the excerpt Feed instead:

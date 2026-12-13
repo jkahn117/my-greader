@@ -28,6 +28,8 @@ The schema is defined in `src/db/schema.ts`; ordered migrations are in `drizzle/
 
 ## Summary processing
 
+The Summaries dashboard reads settings and rules from `/app/api/summaries`. Writes require a same-origin JSON POST and a valid Access session. D1 checks the combined prompt size at write time. Editing a hostname changes the rule, not the hostname on existing summaries. Feed detail matches current rules against the 50 most recently ingested Items, regardless of when the rules were created.
+
 After recording a Cycle Run, even one with no due Feeds, the Workflow sends up to 100 pending or expired Item IDs to `SUMMARY_QUEUE`. A send failure leaves the rows for a later cycle. The consumer never updates Feed health. It claims each row for five minutes with a random ID. Only that ID can reserve capacity or write the result before expiry. Duplicate deliveries for active, finished or deleted Items do nothing.
 
 The parser distinguishes RSS `content:encoded` and inline Atom `content` from descriptions and summaries. Reader still gets the longest field. If a shorter full field exists, D1 holds it in `alternate_feed_body` until the job finishes. Missing or truncated full bodies require retrieval.
@@ -109,7 +111,7 @@ The [operations runbook](operator/operations.md) owns manual Cloudflare monitor,
 
 ## Management client and reading semantics
 
-The React entry is `src/client/main.tsx`, loaded by `index.html`. TanStack Router uses basepath `/app`, with Overview, Feeds, Feed detail, Reading, and Access routes. Loaders and controls call `/app/api/*` through `src/client/lib/api.ts`; shared types are compile-time contracts, not runtime response validation. The old htmx pages, Metrics tab, and Timeline tab are removed. Overview shows the latest global Cycle Run lifecycle; Feed detail exposes per-Feed attempt evidence rather than a browsable Cycle Run timeline.
+The React entry is `src/client/main.tsx`, loaded by `index.html`. TanStack Router uses basepath `/app`, with Overview, Feeds, Feed detail, Reading, Summaries, and Access routes. Loaders and controls call `/app/api/*` through `src/client/lib/api.ts`; shared types are compile-time contracts, not runtime response validation. The old htmx pages, Metrics tab, and Timeline tab are removed. Overview shows the latest global Cycle Run lifecycle; Feed detail exposes per-Feed attempt evidence rather than a browsable Cycle Run timeline.
 
 The Reading endpoint accepts `days=7|14|30`. It counts current `item_state` rows with `is_read = 1` and a `read_at` receipt in the selected display-timezone calendar-day window. `edit-tag` stamps every explicit mark-read (a repeated mark replaces its receipt) and clears the receipt on unread. `mark-all-as-read` stamps only previously unread Items; it does not re-date already-read Items. Counts are scoped to current Subscriptions, including deactivated Feeds and excluding unsubscribed Feeds. Starred count is current state, not windowed. Today is partial; missing days are zero-filled. Invalid `DISPLAY_TIMEZONE` falls back to UTC on both Reading and Overview. Overview's reading chart uses the same calendar-day boundaries; its summary KPIs retain a rolling seven-day window. Retention can remove older unstarred Items and their receipts. These are marked-read facts, not a read-event log or measures of time spent reading. Overview's rolling-seven-day summaries are distinct from Reading's calendar-day window.
 
