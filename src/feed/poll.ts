@@ -9,6 +9,7 @@
  * domain events through `PollObserver` and has no Powertools imports.
  */
 import { parseFeed } from "../lib/feed-parser";
+import type { ParsedFeedItem } from "../lib/feed-parser";
 import { nullish, safeParse, string } from "valibot";
 import type { InferInput } from "valibot";
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
@@ -46,6 +47,13 @@ const MAX_TTL_MINUTES = 1440;
 const BACKOFF_MULTIPLIER = 2;
 
 const MAX_D1_JSON_PARAMETER_BYTES = 1_500_000;
+const MAX_METADATA_FIELD_BYTES = 16 * 1024;
+const MAX_ITEM_JSON_ROW_BYTES = Math.min(
+  128 * 1024,
+  MAX_D1_JSON_PARAMETER_BYTES,
+);
+
+class FeedStorageLimitError extends Error {}
 
 const POLL_LEASE_MS = 5 * 60 * 1000;
 
@@ -1073,70 +1081,41 @@ export function createFeedPoller(
       }
     }
 
-    const newEtag = response.headers.get("ETag");
-    const newLastModified = response.headers.get("Last-Modified");
     const time = now();
-
     const documentBaseUrl = resolveDocumentBaseUrl(xml, feed.feedUrl);
+    const title = parsed.title ?? null;
+    const htmlUrl = resolveUrl(parsed.link, documentBaseUrl);
+    const etag = response.headers.get("ETag");
+    const lastModified = response.headers.get("Last-Modified");
+    let itemJsonChunks: Array<string>;
 
-    const itemRows: Array<ItemCommitRow> = (
-      await Promise.all(
-        parsed.items.map(async (item) => {
-          const itemUrl = resolveUrl(item.link, documentBaseUrl);
-          const guid = item.guid ?? itemUrl;
+    try {
+      checkMetadataField("Feed title", title);
+      checkMetadataField("Feed home page URL", htmlUrl);
+      checkMetadataField("Feed ETag", etag);
+      checkMetadataField("Feed Last-Modified", lastModified);
+      itemJsonChunks = await prepareItemChunks(
+        parsed.items,
+        feed,
+        documentBaseUrl,
+        attempt.attemptId,
+        time,
+      );
+    } catch (error) {
+      if (!(error instanceof FeedStorageLimitError)) {
+        throw error;
+      }
 
-          if (!guid) {
-            return null;
-          }
+      const won = await commitFailure(feed, attempt.attemptId, ownershipFence, {
+        diagnostic: error.message,
+        healthClass: "transient",
+        errorClass: "parse",
+        httpStatus: response.status,
+        parserStatus: parseStatus,
+      });
 
-          return {
-            id: await deriveItemId(guid),
-            feedId: feed.id,
-            title: item.title ?? null,
-            url: itemUrl,
-            content: (() => {
-              const raw = [
-                item.content,
-                item.contentEncoded,
-                item.summary,
-                item.contentSnippet,
-              ]
-                .filter((content): content is string => Boolean(content))
-                .reduce<string>(
-                  (best, c) => (c.length > best.length ? c : best),
-                  "",
-                );
-
-              const cleaned =
-                raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
-
-              return trimContent(cleaned, MAX_CONTENT_BYTES);
-            })(),
-            author: item.creator ?? item.author ?? null,
-            publishedAt: item.isoDate ? new Date(item.isoDate).getTime() : time,
-            fetchedAt: time,
-            firstIngestionAttemptId: attempt.attemptId,
-          };
-        }),
-      )
-    ).filter((r): r is NonNullable<typeof r> => r !== null);
-
-    // A completed initial backload gates later inserts to a moving 24-hour
-    // window, even when the first successful parse contained no Items.
-    const BACKLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-    const backloadAnchor =
-      feed.lastNewItemDiscoveredAt ?? feed.initialBackloadCompletedAt;
-
-    const toInsert =
-      feed.initialBackloadCompletedAt !== null &&
-      feed.initialBackloadCompletedAt !== undefined &&
-      backloadAnchor !== null &&
-      backloadAnchor !== undefined
-        ? itemRows.filter(
-            (row) => row.publishedAt >= backloadAnchor - BACKLOAD_WINDOW_MS,
-          )
-        : itemRows;
+      return loadResult(attempt, feed.id, feedTitle, won);
+    }
 
     const feedTtlMinutes = parsed.ttl
       ? Math.min(Math.round(Number(parsed.ttl)), MAX_TTL_MINUTES)
@@ -1153,8 +1132,6 @@ export function createFeedPoller(
     );
 
     const completedAt = now();
-    const itemJsonChunks = chunkItemRows(toInsert);
-
     const commitStatements = itemJsonChunks.map((itemJson) =>
       dbBinding
         .prepare(
@@ -1233,10 +1210,10 @@ export function createFeedPoller(
           attempt.attemptId,
           newItemsInterval,
           unchangedInterval,
-          parsed.title ?? null,
-          resolveUrl(parsed.link, documentBaseUrl),
-          newEtag,
-          newLastModified,
+          title,
+          htmlUrl,
+          etag,
+          lastModified,
           feed.id,
           attempt.attemptId,
           ownershipFence,
@@ -1380,7 +1357,7 @@ export function createFeedPoller(
       healthClass: ErrorClass;
       errorClass: FeedAttemptErrorClass;
       httpStatus: number | null;
-      parserStatus: "not_attempted" | "failure";
+      parserStatus: FeedAttemptParserStatus;
     },
   ): Promise<boolean> {
     const threshold =
@@ -1455,7 +1432,7 @@ export function createFeedPoller(
       outcome: "not_modified" | "rate_limited" | "failed";
       errorClass?: FeedAttemptErrorClass;
       httpStatus?: number | null;
-      parserStatus: "not_attempted" | "failure";
+      parserStatus: FeedAttemptParserStatus;
       diagnostic?: string;
     },
   ): D1PreparedStatement {
@@ -1501,7 +1478,90 @@ function didCommitTerminalAttempt(results: Array<D1Result>): boolean {
   return (results[results.length - 1]?.meta.changes ?? 0) > 0;
 }
 
-/** Packs Item rows below D1's 2 MB bound-value limit for one atomic batch. */
+/** Checks the metadata that would be used for ingestion without altering IDs or URLs. */
+function checkMetadataField(field: string, value: string | null): void {
+  if (
+    value !== null &&
+    (value.length > MAX_METADATA_FIELD_BYTES ||
+      new TextEncoder().encode(value).length > MAX_METADATA_FIELD_BYTES)
+  ) {
+    throw new FeedStorageLimitError(
+      `${field} exceeds the ${MAX_METADATA_FIELD_BYTES}-byte metadata limit`,
+    );
+  }
+}
+
+/** Prepares Item parameters for the guarded batch without making any D1 calls. */
+async function prepareItemChunks(
+  items: Array<ParsedFeedItem>,
+  feed: FeedToCheck,
+  documentBaseUrl: string,
+  attemptId: string,
+  time: number,
+): Promise<Array<string>> {
+  // A completed initial backload gates later inserts to a moving 24-hour
+  // window, even when the first successful parse contained no Items.
+  const backloadAnchor =
+    feed.lastNewItemDiscoveredAt ?? feed.initialBackloadCompletedAt;
+  const backloadCutoff =
+    feed.initialBackloadCompletedAt !== null &&
+    feed.initialBackloadCompletedAt !== undefined &&
+    backloadAnchor !== null &&
+    backloadAnchor !== undefined
+      ? backloadAnchor - 24 * 60 * 60 * 1000
+      : null;
+  const rows = await Promise.all(
+    items.map(async (item): Promise<ItemCommitRow | null> => {
+      const publishedAt = item.isoDate
+        ? new Date(item.isoDate).getTime()
+        : time;
+      if (backloadCutoff !== null && !(publishedAt >= backloadCutoff)) {
+        return null;
+      }
+
+      const itemUrl = resolveUrl(item.link, documentBaseUrl);
+      const guid = item.guid ?? itemUrl;
+
+      if (!guid) {
+        return null;
+      }
+
+      const title = item.title ?? null;
+      const author = item.creator ?? item.author ?? null;
+      checkMetadataField("Item title", title);
+      checkMetadataField("Item URL", itemUrl);
+      checkMetadataField("Item GUID", item.guid);
+      checkMetadataField("Item author", author);
+
+      const raw = [
+        item.content,
+        item.contentEncoded,
+        item.summary,
+        item.contentSnippet,
+      ]
+        .filter((content): content is string => Boolean(content))
+        .reduce((best, text) => (text.length > best.length ? text : best), "");
+      const cleaned =
+        raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
+
+      return {
+        id: await deriveItemId(guid),
+        feedId: feed.id,
+        title,
+        url: itemUrl,
+        content: trimContent(cleaned, MAX_CONTENT_BYTES),
+        author,
+        publishedAt,
+        fetchedAt: time,
+        firstIngestionAttemptId: attemptId,
+      };
+    }),
+  );
+
+  return chunkItemRows(rows.filter((row) => row !== null));
+}
+
+/** Packs Item rows below the bound-value budget for one atomic D1 batch. */
 function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
   const encoder = new TextEncoder();
   const chunks: Array<string> = [];
@@ -1511,6 +1571,14 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
   for (const row of rows) {
     const serialized = JSON.stringify(row);
     const rowBytes = encoder.encode(serialized).length;
+
+    // A row must fit on its own, including the brackets around the array.
+    if (rowBytes + 2 > MAX_ITEM_JSON_ROW_BYTES) {
+      throw new FeedStorageLimitError(
+        `Item row exceeds the ${MAX_ITEM_JSON_ROW_BYTES}-byte JSON limit`,
+      );
+    }
+
     const separatorBytes = current.length === 0 ? 0 : 1;
 
     if (
