@@ -221,6 +221,48 @@ describe("ClientLogin", () => {
     expect(res.status).toBe(403);
   });
 
+  it.each(["/accounts/ClientLogin", "/api/greader.php/accounts/ClientLogin"])(
+    "rejects invalid forms without logging submitted values at %s",
+    async (path) => {
+      const form = {
+        Passwd: "dummy-clientlogin-token",
+        Email: "malformed-clientlogin-email",
+        service: "dummy-clientlogin-service",
+        ExtraCredential: "dummy-extra-credential",
+      };
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      try {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            // Keep these cases out of the shared limiter bucket.
+            "CF-Connecting-IP": "192.0.2.80",
+          },
+          body: formBody(form),
+        });
+
+        expect(res.status).toBe(403);
+        expect(await res.text()).toBe("BadAuthentication");
+        expect(warn).toHaveBeenCalledTimes(1);
+        const lines = JSON.stringify(warn.mock.calls);
+        for (const [field, value] of Object.entries(form)) {
+          expect(lines.includes(value), `${field} value is logged`).toBe(false);
+        }
+        const warning: unknown = JSON.parse(String(warn.mock.calls[0]?.[0]));
+        expect(warning).toMatchObject({
+          message: "ClientLogin bad request",
+          path,
+          invalidFields: ["Email"],
+        });
+        expect(warning).not.toHaveProperty("errors");
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
   it("rejects missing password with 400", async () => {
     const res = await fetch("/accounts/ClientLogin", {
       method: "POST",

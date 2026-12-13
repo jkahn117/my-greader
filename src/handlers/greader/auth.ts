@@ -59,7 +59,11 @@ auth.post("/accounts/ClientLogin", async (c) => {
   const parsed = safeParse(clientLoginSchema, body);
 
   if (!parsed.success) {
-    logger.warn("ClientLogin bad request", { errors: parsed.issues });
+    // Valibot issues can contain the whole form in their path. Log only known field names.
+    const invalidFields = ["Email", "Passwd", "service"].filter((field) =>
+      parsed.issues.some((issue) => issue.path?.[0]?.key === field),
+    );
+    logger.warn("ClientLogin bad request", { invalidFields });
 
     return c.text("BadAuthentication", 403);
   }
