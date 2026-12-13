@@ -1,5 +1,9 @@
 /** Compact relative/absolute time formatting for dashboard tables. */
 
+function dayKey(date: Date): string {
+  return date.toDateString();
+}
+
 export function formatTime(epochMs: number | null): string {
   if (epochMs === null || epochMs === undefined) {
     return "—";
@@ -51,7 +55,6 @@ export function formatDateTime(epochMs: number | null): string {
     timeZoneName: "short",
   });
 
-  const dayKey = (d: Date) => d.toDateString();
   const now = new Date();
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);

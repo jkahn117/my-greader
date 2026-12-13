@@ -65,7 +65,7 @@ async function attemptsResponse(
   response: Response,
 ): Promise<FeedAttemptsResponse> {
   // SAFETY: The request targets the in-process route whose handler returns FeedAttemptsResponse.
-  return (await response.json()) as FeedAttemptsResponse;
+  return await response.json<FeedAttemptsResponse>();
 }
 
 type FixtureAttemptStatus =

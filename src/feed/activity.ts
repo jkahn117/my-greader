@@ -146,6 +146,37 @@ function classifyAttention(
   return null;
 }
 
+/** Aggregates classified attention rows into the summary breakdown. */
+function summarizeAttention(rows: Array<AttentionRow>): AttentionSummary {
+  const summary: AttentionSummary = {
+    total: 0,
+    rateLimited: 0,
+    failing: 0,
+    autoDeactivated: 0,
+    manuallyPaused: 0,
+  };
+
+  for (const row of rows) {
+    const kind = classifyAttention(row);
+
+    if (kind === "paused") {
+      summary.manuallyPaused++;
+    } else if (kind !== null) {
+      summary.total++;
+
+      if (kind.kind === "rate_limited") {
+        summary.rateLimited++;
+      } else if (kind.kind === "failing") {
+        summary.failing++;
+      } else {
+        summary.autoDeactivated++;
+      }
+    }
+  }
+
+  return summary;
+}
+
 /** Creates the durable Activity read interface used by dashboard adapters. */
 export function createActivityReader(
   dbBinding: D1Database,
@@ -244,37 +275,6 @@ export function createActivityReader(
     );
   }
 
-  /** Aggregates classified attention rows into the summary breakdown. */
-  function summarizeAttention(rows: Array<AttentionRow>): AttentionSummary {
-    const summary: AttentionSummary = {
-      total: 0,
-      rateLimited: 0,
-      failing: 0,
-      autoDeactivated: 0,
-      manuallyPaused: 0,
-    };
-
-    for (const row of rows) {
-      const kind = classifyAttention(row);
-
-      if (kind === "paused") {
-        summary.manuallyPaused++;
-      } else if (kind !== null) {
-        summary.total++;
-
-        if (kind.kind === "rate_limited") {
-          summary.rateLimited++;
-        } else if (kind.kind === "failing") {
-          summary.failing++;
-        } else {
-          summary.autoDeactivated++;
-        }
-      }
-    }
-
-    return summary;
-  }
-
   /** Builds User-scoped totals for the React dashboard overview. */
   async function overviewSummary(userId: string): Promise<OverviewSummary> {
     const cutoffMs = now() - METRICS_WINDOW_MS;
@@ -344,7 +344,7 @@ export function createActivityReader(
   ): Promise<OverviewPanels> {
     const days = zonedDays(timestamp, 7, timezone);
     const cutoffMs = days[0].start;
-    const windowEnd = days[days.length - 1].end;
+    const windowEnd = days.at(-1)?.end ?? days[0].end;
 
     const latestPerFeed = db
       .select({
@@ -454,8 +454,10 @@ export function createActivityReader(
     const readCounts = new Map<string, number>();
 
     for (const row of readRows) {
-      const day = dayFormat.format(new Date(row.readAt!));
-      readCounts.set(day, (readCounts.get(day) ?? 0) + 1);
+      if (row.readAt !== null) {
+        const day = dayFormat.format(new Date(row.readAt));
+        readCounts.set(day, (readCounts.get(day) ?? 0) + 1);
+      }
     }
 
     const daily: Array<ReadingDay> = days.map(({ date }) => ({

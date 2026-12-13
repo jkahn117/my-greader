@@ -251,7 +251,7 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
 
       setDetail(res);
       setNotice(`Feed ${action}d.`);
-      router.invalidate();
+      void router.invalidate();
     } catch (error) {
       setNotice(
         `${action === "deactivate" ? "Deactivation" : "Reactivation"} failed` +

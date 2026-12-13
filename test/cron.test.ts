@@ -154,12 +154,8 @@ beforeEach(async () => {
   vi.restoreAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// FeedPoller
-// ---------------------------------------------------------------------------
-
-describe("FeedPoller", () => {
-  const feedRow = (overrides: Partial<FeedToCheck> = {}): FeedToCheck => ({
+function feedRow(overrides: Partial<FeedToCheck> = {}): FeedToCheck {
+  return {
     id: "",
     feedUrl: "https://example.com/feed.xml",
     title: null,
@@ -173,8 +169,14 @@ describe("FeedPoller", () => {
     consecutiveErrors: 0,
     checkIntervalMinutes: 30,
     ...overrides,
-  });
+  };
+}
 
+// ---------------------------------------------------------------------------
+// FeedPoller
+// ---------------------------------------------------------------------------
+
+describe("FeedPoller", () => {
   it("skips a feed deactivated after selection (in-flight fence)", async () => {
     const transport = mockTransport(RSS_FEED);
 
@@ -574,22 +576,6 @@ describe("FeedPoller", () => {
 // ---------------------------------------------------------------------------
 
 describe("FeedPoller error handling", () => {
-  const feedRow = (overrides: Partial<FeedToCheck> = {}): FeedToCheck => ({
-    id: "",
-    feedUrl: "https://bad.example.com/feed.xml",
-    title: null,
-    htmlUrl: null,
-    etag: null,
-    lastModified: null,
-    lastSuccessfulPollAt: null,
-    lastNewItemDiscoveredAt: null,
-    initialBackloadCompletedAt: null,
-    nextPollAt: null,
-    consecutiveErrors: 0,
-    checkIntervalMinutes: 30,
-    ...overrides,
-  });
-
   it("returns error result on network error", async () => {
     const transport: FeedTransport = {
       get: vi.fn().mockRejectedValueOnce(new Error("Network error")),

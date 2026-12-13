@@ -149,6 +149,21 @@ const SUBSCRIBED_ITEMS = `
   JOIN items i ON i.id = s.item_id
   JOIN subscriptions sub ON sub.feed_id = i.feed_id AND sub.user_id = s.user_id`;
 
+type ReadingQueryRow =
+  | { date: string; count: number }
+  | {
+      feedId: string;
+      title: string | null;
+      feedUrl: string;
+      deactivated: number;
+      count: number;
+    }
+  | { count: number };
+
+function selectedCount(row: ReadingQueryRow | undefined): number {
+  return row && "count" in row ? Number(row.count) : 0;
+}
+
 /** Returns the Reading read model backed by D1. */
 export function createReadingMetrics(db: D1Database): ReadingMetrics {
   return {
@@ -160,12 +175,13 @@ export function createReadingMetrics(db: D1Database): ReadingMetrics {
      */
     async summary(userId, days) {
       const windowStart = days[0].start;
-      const windowEnd = days[days.length - 1].end;
+      const windowEnd = days.at(-1)?.end ?? days[0].end;
 
-      const [dailyRes, feedRes, subRes, starRes] = await db.batch([
-        db
-          .prepare(
-            `WITH days AS (
+      const [dailyRes, feedRes, subRes, starRes] =
+        await db.batch<ReadingQueryRow>([
+          db
+            .prepare(
+              `WITH days AS (
                SELECT json_extract(value, '$.date') AS date,
                       json_extract(value, '$.start') AS start_ms,
                       json_extract(value, '$.end') AS end_ms
@@ -177,11 +193,11 @@ export function createReadingMetrics(db: D1Database): ReadingMetrics {
              ${SUBSCRIBED_ITEMS}
              WHERE s.user_id = ? AND s.is_read = 1
              GROUP BY d.date`,
-          )
-          .bind(JSON.stringify(days), userId),
-        db
-          .prepare(
-            `SELECT f.id AS feedId,
+            )
+            .bind(JSON.stringify(days), userId),
+          db
+            .prepare(
+              `SELECT f.id AS feedId,
                     coalesce(sub.title, f.title) AS title,
                     f.feed_url AS feedUrl,
                     f.deactivated_at IS NOT NULL AS deactivated,
@@ -193,38 +209,35 @@ export function createReadingMetrics(db: D1Database): ReadingMetrics {
                AND s.read_at >= ? AND s.read_at < ?
              GROUP BY f.id
              ORDER BY count DESC, title`,
-          )
-          .bind(userId, windowStart, windowEnd),
-        db
-          .prepare(
-            `SELECT count(*) AS count FROM subscriptions WHERE user_id = ?`,
-          )
-          .bind(userId),
-        db
-          .prepare(
-            `SELECT count(*) AS count
+            )
+            .bind(userId, windowStart, windowEnd),
+          db
+            .prepare(
+              `SELECT count(*) AS count FROM subscriptions WHERE user_id = ?`,
+            )
+            .bind(userId),
+          db
+            .prepare(
+              `SELECT count(*) AS count
              FROM item_state s
              ${SUBSCRIBED_ITEMS}
              WHERE s.user_id = ? AND s.is_starred = 1`,
-          )
-          .bind(userId),
-      ]);
+            )
+            .bind(userId),
+        ]);
 
-      // SAFETY: The daily query selects date and count with these aliases.
-      const byDate = new Map(
-        (dailyRes.results as Array<{ date: string; count: number }>).map(
-          (r) => [r.date, Number(r.count)],
-        ),
+      const byDate = new Map<string, number>();
+
+      for (const row of dailyRes.results) {
+        if ("date" in row) {
+          byDate.set(row.date, Number(row.count));
+        }
+      }
+
+      const feedRows = feedRes.results.filter(
+        (row): row is Extract<ReadingQueryRow, { feedId: string }> =>
+          "feedId" in row,
       );
-
-      // SAFETY: The per-Feed query selects the fields declared below.
-      const feedRows = feedRes.results as Array<{
-        feedId: string;
-        title: string | null;
-        feedUrl: string;
-        deactivated: number;
-        count: number;
-      }>;
 
       return {
         daily: days.map((d) => ({
@@ -238,14 +251,8 @@ export function createReadingMetrics(db: D1Database): ReadingMetrics {
           deactivated: Number(r.deactivated) === 1,
           count: Number(r.count),
         })),
-        subscriptionCount: Number(
-          // SAFETY: The subscription query selects one count column.
-          (subRes.results[0] as { count: number } | undefined)?.count ?? 0,
-        ),
-        starredCount: Number(
-          // SAFETY: The starred query selects one count column.
-          (starRes.results[0] as { count: number } | undefined)?.count ?? 0,
-        ),
+        subscriptionCount: selectedCount(subRes.results[0]),
+        starredCount: selectedCount(starRes.results[0]),
       };
     },
   };

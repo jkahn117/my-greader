@@ -51,6 +51,13 @@ interface AeSqlResult {
   meta: Array<{ name: string; type: string }>;
 }
 
+function resolveTitle(
+  feedTitleMap: Map<string, string>,
+  feedId: string,
+): string {
+  return feedTitleMap.get(feedId) ?? feedId.slice(0, 8);
+}
+
 export function createAnalyticsReader(params: {
   accountId: string;
   apiToken: string;
@@ -82,17 +89,10 @@ export function createAnalyticsReader(params: {
         );
       }
 
-      return res.json<AeSqlResult>();
+      return await res.json<AeSqlResult>();
     } catch {
       return { data: [], meta: [] };
     }
-  }
-
-  function resolveTitle(
-    feedTitleMap: Map<string, string>,
-    feedId: string,
-  ): string {
-    return feedTitleMap.get(feedId) ?? feedId.slice(0, 8);
   }
 
   return { queryAll };

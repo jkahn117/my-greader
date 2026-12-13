@@ -74,6 +74,13 @@ const FOLDER_ONLY_OPML = `<?xml version="1.0" encoding="UTF-8"?>
 // ---------------------------------------------------------------------------
 
 describe("parseOpml", () => {
+  it("keeps valid feeds alongside empty outlines", () => {
+    expect(
+      parseOpml(
+        '<opml><body><outline/><outline xmlUrl="https://example.org/rss"/></body></opml>',
+      ),
+    ).toMatchObject([{ feedUrl: "https://example.org/rss" }]);
+  });
   it("parses a flat list of feeds", () => {
     const result = parseOpml(FLAT_OPML);
 

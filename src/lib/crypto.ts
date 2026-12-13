@@ -58,13 +58,13 @@ export function decodeContinuation(token: string): ContinuationCursor | null {
       // Legacy token: plain timestamp only (no itemId component)
       const value = Number(raw);
 
-      return isNaN(value) ? null : { publishedAt: value, itemId: "" };
+      return Number.isNaN(value) ? null : { publishedAt: value, itemId: "" };
     }
 
     const publishedAt = Number(raw.slice(0, colon));
     const itemId = raw.slice(colon + 1);
 
-    return isNaN(publishedAt) ? null : { publishedAt, itemId };
+    return Number.isNaN(publishedAt) ? null : { publishedAt, itemId };
   } catch {
     return null;
   }

@@ -1,3 +1,4 @@
+import { array, object, optional, safeParse, string, unknown } from "valibot";
 import { XMLParser } from "fast-xml-parser";
 
 // ---------------------------------------------------------------------------
@@ -11,17 +12,19 @@ export interface ParsedFeed {
   folder: string | null;
 }
 
-interface OutlineAttrs {
-  "@_xmlUrl"?: string;
-  "@_htmlUrl"?: string;
-  "@_text"?: string;
-  "@_title"?: string;
-  "@_type"?: string;
-}
-
-interface OutlineNode extends OutlineAttrs {
-  outline?: OutlineNode | Array<OutlineNode>;
-}
+// The parser normalizes outline children to arrays. Validate one node at a
+// time so an empty or malformed outline cannot discard its siblings.
+const outlines = array(unknown());
+const documentSchema = object({
+  opml: object({ body: object({ outline: outlines }) }),
+});
+const outlineSchema = object({
+  "@_xmlUrl": optional(string()),
+  "@_htmlUrl": optional(string()),
+  "@_text": optional(string()),
+  "@_title": optional(string()),
+  outline: optional(outlines),
+});
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -43,24 +46,22 @@ export function parseOpml(xml: string): Array<ParsedFeed> {
     isArray: (name: string) => name === "outline",
   });
 
-  let doc: { opml?: { body?: { outline?: Array<OutlineNode> } } };
+  let parsed: unknown;
 
   try {
-    // SAFETY: The parser configuration preserves attributes and normalizes every outline collection to an array.
-    doc = parser.parse(xml) as typeof doc;
+    parsed = parser.parse(xml);
   } catch {
     return [];
   }
 
-  const outlines = doc?.opml?.body?.outline;
-
-  if (!outlines || outlines.length === 0) {
+  const doc = safeParse(documentSchema, parsed);
+  if (!doc.success) {
     return [];
   }
 
   const feeds: Array<ParsedFeed> = [];
 
-  for (const node of outlines) {
+  for (const node of doc.output.opml.body.outline) {
     walkOutline(node, null, feeds);
   }
 
@@ -72,10 +73,15 @@ export function parseOpml(xml: string): Array<ParsedFeed> {
 // ---------------------------------------------------------------------------
 
 function walkOutline(
-  node: OutlineNode,
+  value: unknown,
   folder: string | null,
   feeds: Array<ParsedFeed>,
 ) {
+  const parsed = safeParse(outlineSchema, value);
+  if (!parsed.success) {
+    return;
+  }
+  const node = parsed.output;
   const xmlUrl = node["@_xmlUrl"]?.trim();
 
   if (xmlUrl) {
@@ -92,17 +98,7 @@ function walkOutline(
 
   // Folder outline — recurse with this node's label as the new folder name
   const folderName = node["@_title"] ?? node["@_text"] ?? folder;
-  const children = toArray(node.outline);
-
-  for (const child of children) {
+  for (const child of node.outline ?? []) {
     walkOutline(child, folderName, feeds);
   }
-}
-
-function toArray<T>(val: T | Array<T> | undefined): Array<T> {
-  if (val === undefined || val === null) {
-    return [];
-  }
-
-  return Array.isArray(val) ? val : [val];
 }

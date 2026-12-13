@@ -35,7 +35,7 @@ export function SyncButton() {
           ? `Sync started — ${res.eligible} feed${res.eligible === 1 ? "" : "s"} eligible`
           : "Nothing eligible to check right now",
       );
-      router.invalidate();
+      void router.invalidate();
     } catch {
       setMessage("Sync failed — try again");
     } finally {

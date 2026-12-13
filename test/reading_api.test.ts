@@ -56,7 +56,7 @@ async function reading(query = "", timezone = "UTC"): Promise<ReadingResponse> {
   expect(res.status).toBe(200);
 
   // SAFETY: The request targets the in-process route whose handler returns ReadingResponse.
-  return (await res.json()) as ReadingResponse;
+  return await res.json<ReadingResponse>();
 }
 
 async function editTag(itemId: string, op: "a" | "r", tag: string) {

@@ -155,9 +155,22 @@ let create: ReturnType<
 >;
 
 /** Builds the creation-only Workflow result observed by the cron adapter. */
+function unusedWorkflowMethod(): never {
+  throw new Error("This method is not exercised by the cron adapter");
+}
+
 function recordedWorkflowInstance(): WorkflowInstance {
-  // SAFETY: The cron adapter only reads the instance ID; every operational method is outside this fake's boundary.
-  return { id: "recorded-workflow" } as WorkflowInstance;
+  return {
+    id: "recorded-workflow",
+    pause: async () => unusedWorkflowMethod(),
+    resume: async () => unusedWorkflowMethod(),
+    terminate: async () => unusedWorkflowMethod(),
+    restart: async () => unusedWorkflowMethod(),
+    delete: async () => unusedWorkflowMethod(),
+    status: async () => unusedWorkflowMethod(),
+    sendEvent: async () => unusedWorkflowMethod(),
+    subscribe: async () => unusedWorkflowMethod(),
+  };
 }
 
 beforeEach(async () => {
@@ -284,7 +297,9 @@ describe("scheduled Worker dispatch", () => {
 
     try {
       // Let an incorrectly unawaited dispatch settle without releasing creation.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
       expect(create).toHaveBeenCalledExactlyOnceWith({
         params: { triggerReason: "scheduled" },
       });

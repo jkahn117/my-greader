@@ -104,8 +104,11 @@ beforeEach(async () => {
   });
 });
 
-function authHeaders(): HeadersInit {
-  return { Authorization: `GoogleLogin auth=${TOKEN}` };
+function authHeaders() {
+  return { Authorization: `GoogleLogin auth=${TOKEN}` } satisfies Record<
+    string,
+    string
+  >;
 }
 
 describe("bounded GReader Stream requests", () => {
@@ -143,14 +146,14 @@ describe("bounded GReader Stream requests", () => {
       expect(response.status).toBe(200);
 
       // SAFETY: the successful contents endpoint returns this GReader response shape.
-      const result = (await response.json()) as {
+      const result = await response.json<{
         id: string;
         items: Array<{
           id: string;
           title: string;
           summary: { content: string };
         }>;
-      };
+      }>();
 
       expect(result.id).toBe("user/-/state/com.google/reading-list");
       expect(result.items).toHaveLength(count);
@@ -176,9 +179,9 @@ describe("bounded GReader Stream requests", () => {
     );
 
     // SAFETY: this endpoint returns itemRefs with string IDs and microsecond timestamps.
-    const result = (await response.json()) as {
+    const result = await response.json<{
       itemRefs: Array<{ id: string; timestampUsec: string }>;
-    };
+    }>();
 
     expect(response.status).toBe(200);
     expect(result.itemRefs).toEqual([

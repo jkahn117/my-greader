@@ -194,7 +194,7 @@ describe("POST /app/api/tokens", () => {
     const spies = (["log", "info", "warn", "error", "debug"] as const).map(
       (m) =>
         vi.spyOn(console, m).mockImplementation((...args: Array<unknown>) => {
-          lines.push(args.map((a) => String(a)).join(" "));
+          lines.push(args.map(String).join(" "));
         }),
     );
 
@@ -296,15 +296,15 @@ describe("DELETE /app/api/tokens/:id", () => {
   });
 });
 
+async function useToken(raw: string): Promise<void> {
+  const res = await fetch("/reader/api/0/user-info", {
+    headers: { Authorization: `GoogleLogin auth=${raw}` },
+  });
+
+  expect(res.status).toBe(200);
+}
+
 describe("coarse last-used tracking", () => {
-  async function useToken(raw: string) {
-    const res = await fetch("/reader/api/0/user-info", {
-      headers: { Authorization: `GoogleLogin auth=${raw}` },
-    });
-
-    expect(res.status).toBe(200);
-  }
-
   it("records first use, then refreshes at most hourly", async () => {
     await seedToken({ id: "tok-u", name: "Use", raw: "raw-use" });
 

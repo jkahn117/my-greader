@@ -305,7 +305,15 @@ describe("POST /app/api/import", () => {
     const subs = await db.select().from(subscriptions).all();
     expect(subs).toHaveLength(2);
     // the duplicate keeps its existing (null) folder; only the new sub gets "Tech"
-    expect(subs.map((s) => s.folder).sort()).toEqual([null, null].sort());
+    expect(
+      subs
+        .map((s) => s.folder)
+        .sort((left, right) => (left ?? "").localeCompare(right ?? "")),
+    ).toEqual(
+      [null, null].sort((left, right) =>
+        (left ?? "").localeCompare(right ?? ""),
+      ),
+    );
   });
 
   it("rejects a missing file with a safe error", async () => {
@@ -522,13 +530,9 @@ describe("feed detail + deactivation", () => {
         title: "Cancel",
       });
 
-      let resolveResponse: (response: Response) => void = () => {};
+      const pendingResponse = Promise.withResolvers<Response>();
 
-      const pendingResponse = new Promise<Response>((resolve) => {
-        resolveResponse = resolve;
-      });
-
-      const network = vi.fn(() => pendingResponse);
+      const network = vi.fn(() => pendingResponse.promise);
       vi.stubGlobal("fetch", network);
 
       const logs = vi.spyOn(console, "log").mockImplementation((output) => {
@@ -566,7 +570,7 @@ describe("feed detail + deactivation", () => {
 
         expect(repeated.status).toBe(200);
       } finally {
-        resolveResponse(new Response(null, { status: 304 }));
+        pendingResponse.resolve(new Response(null, { status: 304 }));
         await polling;
       }
 

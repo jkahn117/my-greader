@@ -39,9 +39,7 @@ const rootRoute = createRootRoute({ component: Shell });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/overview" });
-  },
+  beforeLoad: () => redirect({ to: "/overview", throw: true }),
 });
 
 const overviewRoute = createRoute({

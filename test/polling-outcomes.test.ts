@@ -7,7 +7,7 @@ import { deriveItemId } from "../src/lib/crypto";
 import { parseFeed } from "../src/lib/feed-parser";
 import { cycleRuns, feeds, subscriptions, users } from "../src/db/schema";
 import { createFeedPoller, createPollingCycleManager } from "../src/feed/poll";
-import type { FeedToCheck, FeedTransport } from "../src/feed/poll";
+import type { FeedToCheck, FeedTransport, PollEvent } from "../src/feed/poll";
 import { MAX_FEED_RESPONSE_BYTES } from "../src/feed/response-body";
 import { runFeedPollingWorkflow } from "../src/workflows/feed_polling";
 import type {
@@ -623,22 +623,19 @@ describe("durable Feed attempt outcomes", () => {
   it("returns the committed winner when runtime retries repeat HTTP", async () => {
     const feed = feedInput("overlap");
     await seedAttempt(feed, "cycle-overlap");
-    let resolveSuccess: (response: Response) => void = () => {};
-
-    let resolveNotModified: (response: Response) => void = () => {};
-
-    const successResponse = new Promise<Response>((resolve) => {
-      resolveSuccess = resolve;
-    });
-
-    const notModifiedResponse = new Promise<Response>((resolve) => {
-      resolveNotModified = resolve;
-    });
+    const { promise: successResponse, resolve: resolveSuccess } =
+      Promise.withResolvers<Response>();
+    const { promise: notModifiedResponse, resolve: resolveNotModified } =
+      Promise.withResolvers<Response>();
 
     const successTransport = { get: vi.fn(() => successResponse) };
     const notModifiedTransport = { get: vi.fn(() => notModifiedResponse) };
-    const successObserver = { publish: vi.fn() };
-    const notModifiedObserver = { publish: vi.fn() };
+    const successObserver = {
+      publish: vi.fn<(event: PollEvent) => void>(),
+    };
+    const notModifiedObserver = {
+      publish: vi.fn<(event: PollEvent) => void>(),
+    };
 
     const attempt = {
       cycleRunId: "cycle-overlap",
@@ -695,11 +692,8 @@ describe("durable Feed attempt outcomes", () => {
       triggerReason: "forced",
       status: "running",
     });
-    let releaseOwner: (response: Response) => void = () => {};
-
-    const ownerResponse = new Promise<Response>((resolve) => {
-      releaseOwner = resolve;
-    });
+    const { promise: ownerResponse, resolve: releaseOwner } =
+      Promise.withResolvers<Response>();
 
     const ownerTransport = { get: vi.fn(() => ownerResponse) };
 
@@ -750,11 +744,8 @@ describe("durable Feed attempt outcomes", () => {
       triggerReason: "forced",
       status: "running",
     });
-    let releaseOwner: (response: Response) => void = () => {};
-
-    const ownerResponse = new Promise<Response>((resolve) => {
-      releaseOwner = resolve;
-    });
+    const { promise: ownerResponse, resolve: releaseOwner } =
+      Promise.withResolvers<Response>();
 
     const ownerTransport = { get: vi.fn(() => ownerResponse) };
 
@@ -770,17 +761,10 @@ describe("durable Feed attempt outcomes", () => {
 
     await vi.waitFor(() => expect(ownerTransport.get).toHaveBeenCalledOnce());
 
-    let claimFinished: () => void = () => {};
-
-    let returnClaim: () => void = () => {};
-
-    const claimFinishedPromise = new Promise<void>((resolve) => {
-      claimFinished = resolve;
-    });
-
-    const returnClaimPromise = new Promise<void>((resolve) => {
-      returnClaim = resolve;
-    });
+    const { promise: claimFinishedPromise, resolve: claimFinished } =
+      Promise.withResolvers<void>();
+    const { promise: returnClaimPromise, resolve: returnClaim } =
+      Promise.withResolvers<void>();
 
     let pauseFirstBatch = true;
 
@@ -826,11 +810,8 @@ describe("durable Feed attempt outcomes", () => {
 
     releaseOwner(new Response(EMPTY_RSS));
     await ownerPoll;
-    let releaseRetry: (response: Response) => void = () => {};
-
-    const retryResponse = new Promise<Response>((resolve) => {
-      releaseRetry = resolve;
-    });
+    const { promise: retryResponse, resolve: releaseRetry } =
+      Promise.withResolvers<Response>();
 
     const retryTransport = { get: vi.fn(() => retryResponse) };
 
@@ -866,11 +847,8 @@ describe("durable Feed attempt outcomes", () => {
       triggerReason: "scheduled",
       status: "running",
     });
-    let releaseStaleOwner: (response: Response) => void = () => {};
-
-    const staleResponse = new Promise<Response>((resolve) => {
-      releaseStaleOwner = resolve;
-    });
+    const { promise: staleResponse, resolve: releaseStaleOwner } =
+      Promise.withResolvers<Response>();
 
     const stalePoll = createFeedPoller(
       env.DB,
@@ -886,11 +864,8 @@ describe("durable Feed attempt outcomes", () => {
       expect(await readAttempt("attempt-stale")).not.toBeNull();
     });
 
-    let releaseRecovery: (response: Response) => void = () => {};
-
-    const recoveryResponse = new Promise<Response>((resolve) => {
-      releaseRecovery = resolve;
-    });
+    const { promise: recoveryResponse, resolve: releaseRecovery } =
+      Promise.withResolvers<Response>();
 
     const recoveryTransport = { get: vi.fn(() => recoveryResponse) };
 
@@ -1032,17 +1007,10 @@ describe("durable Feed attempt outcomes", () => {
       .update(feeds)
       .set({ lastError: "HTTP 503" })
       .where(eq(feeds.id, feed.id));
-    let releaseOldRuntime: (response: Response) => void = () => {};
-
-    let releaseRetry: (response: Response) => void = () => {};
-
-    const oldResponse = new Promise<Response>((resolve) => {
-      releaseOldRuntime = resolve;
-    });
-
-    const retryResponse = new Promise<Response>((resolve) => {
-      releaseRetry = resolve;
-    });
+    const { promise: oldResponse, resolve: releaseOldRuntime } =
+      Promise.withResolvers<Response>();
+    const { promise: retryResponse, resolve: releaseRetry } =
+      Promise.withResolvers<Response>();
 
     const attempt = {
       cycleRunId: "cycle-resumed",
@@ -1472,26 +1440,26 @@ describe("durable Feed attempt outcomes", () => {
   });
 });
 
-describe("Cycle Run outcomes", () => {
-  /** Runs the actual Workflow entrypoint with local D1 and a deterministic transport. */
-  async function runWorkflow(
-    instanceId: string,
-    triggerReason: "scheduled" | "manual" | "forced",
-    step = immediateStep(),
-    bindings = workflowEnv(),
-  ) {
-    await runFeedPollingWorkflow(
-      bindings,
-      {
-        instanceId,
-        workflowName: "feed-polling",
-        timestamp: new Date(1_735_732_800_000),
-        payload: { triggerReason },
-      },
-      step,
-    );
-  }
+/** Runs the actual Workflow entrypoint with local D1 and a deterministic transport. */
+async function runWorkflow(
+  instanceId: string,
+  triggerReason: "scheduled" | "manual" | "forced",
+  step = immediateStep(),
+  bindings = workflowEnv(),
+): Promise<void> {
+  await runFeedPollingWorkflow(
+    bindings,
+    {
+      instanceId,
+      workflowName: "feed-polling",
+      timestamp: new Date(1_735_732_800_000),
+      payload: { triggerReason },
+    },
+    step,
+  );
+}
 
+describe("Cycle Run outcomes", () => {
   it("records an oversized Feed failure before polling the ninth Feed in a later batch", async () => {
     const dueFeeds = await seedDueFeeds(9);
     const [oversizedFeed] = dueFeeds;
@@ -1801,11 +1769,8 @@ describe("Cycle Run outcomes", () => {
       userId: "overlap-user",
       feedId: "overlap-feed",
     });
-    let releaseScheduled: (response: Response) => void = () => {};
-
-    const scheduledResponse = new Promise<Response>((resolve) => {
-      releaseScheduled = resolve;
-    });
+    const { promise: scheduledResponse, resolve: releaseScheduled } =
+      Promise.withResolvers<Response>();
 
     const fetchMock = vi.fn(() => scheduledResponse);
     vi.stubGlobal("fetch", fetchMock);
@@ -1919,29 +1884,21 @@ describe("Cycle Run outcomes", () => {
     });
     const fetchMock = vi.fn(async () => new Response(ONE_ITEM_RSS));
     vi.stubGlobal("fetch", fetchMock);
-    const completedSteps = new Map<string, object | void>();
     const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => {});
     let loseFetchAcknowledgment = true;
 
-    // Caches acknowledged Workflow steps while replaying the unacknowledged Feed step.
+    // Replays a lost acknowledgment with the same durable Cycle Run and attempt IDs.
     const retryingStep: WorkflowStepRunner = {
       async do<T extends object | void>(
         name: string,
         callback: () => Promise<T>,
       ): Promise<T> {
-        if (completedSteps.has(name)) {
-          // SAFETY: A Workflow step name always identifies the same callback and result type.
-          return completedSteps.get(name) as T;
-        }
-
         const result = await callback();
 
         if (name.startsWith("fetch-batch-") && loseFetchAcknowledgment) {
           loseFetchAcknowledgment = false;
           throw new Error("acknowledgment lost after commit");
         }
-
-        completedSteps.set(name, result);
 
         return result;
       },
@@ -1951,7 +1908,7 @@ describe("Cycle Run outcomes", () => {
       instanceId: "retry-cycle",
       workflowName: "feed-polling",
       timestamp: new Date(now),
-      payload: { triggerReason: "scheduled" as const },
+      payload: { triggerReason: "forced" as const },
     };
 
     const bindings = workflowEnv();
@@ -2596,7 +2553,6 @@ describe("Cycle Run outcomes", () => {
       }
     });
 
-    const completedSteps = new Map<string, object | void>();
     let loseAcknowledgment = true;
 
     // Replays an unacknowledged batch after its terminal logging failed.
@@ -2605,19 +2561,12 @@ describe("Cycle Run outcomes", () => {
         name: string,
         callback: () => Promise<T>,
       ): Promise<T> {
-        if (completedSteps.has(name)) {
-          // SAFETY: A step name identifies one callback and result type.
-          return completedSteps.get(name) as T;
-        }
-
         const result = await callback();
 
         if (name.startsWith("fetch-batch-") && loseAcknowledgment) {
           loseAcknowledgment = false;
           throw new Error("Acknowledgment lost");
         }
-
-        completedSteps.set(name, result);
 
         return result;
       },
@@ -2627,7 +2576,7 @@ describe("Cycle Run outcomes", () => {
       instanceId: "log-failure-cycle",
       workflowName: "feed-polling",
       timestamp: new Date(now),
-      payload: { triggerReason: "scheduled" as const },
+      payload: { triggerReason: "forced" as const },
     };
 
     await expect(
