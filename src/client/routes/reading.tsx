@@ -292,7 +292,7 @@ export function ReadingError({ status }: { status?: number }) {
  */
 export function ReadingPage({ data }: { data: ReadingResponse }) {
   const first = data.daily[0]?.date;
-  const last = data.daily[data.daily.length - 1]?.date;
+  const last = data.daily.at(-1)?.date;
 
   const range =
     first && last

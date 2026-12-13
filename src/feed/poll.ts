@@ -10,7 +10,16 @@
  */
 import { parseFeed } from "../lib/feed-parser";
 import type { ParsedFeedItem } from "../lib/feed-parser";
-import { nullish, safeParse, string } from "valibot";
+import {
+  nullish,
+  nullable,
+  parse,
+  number,
+  object,
+  picklist,
+  safeParse,
+  string,
+} from "valibot";
 import type { InferInput } from "valibot";
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../lib/db";
@@ -133,6 +142,111 @@ export type FeedAttemptCompletion = PollAttemptContext & {
   parserStatus: FeedAttemptParserStatus | null;
   diagnostic: string | null;
 };
+
+type DurableAttemptRow = {
+  cycle_run_id: string;
+  feed_id: string;
+  outcome: FeedAttemptOutcome | null;
+  new_items: number;
+  error_class: FeedAttemptErrorClass | null;
+  diagnostic: string | null;
+  ownership_fence: number | null;
+};
+
+type CurrentFeedRow = {
+  feed_url: string;
+  title: string | null;
+  html_url: string | null;
+  etag: string | null;
+  last_modified: string | null;
+  last_successful_poll_at: number | null;
+  last_new_item_discovered_at: number | null;
+  initial_backload_completed_at: number | null;
+  next_poll_at: number | null;
+  consecutive_errors: number;
+  check_interval_minutes: number;
+  deactivated_at: number | null;
+  poll_owner_attempt_id: string | null;
+  poll_lease_expires_at: number | null;
+  poll_fence: number;
+};
+
+const feedAttemptOutcomeSchema = picklist([
+  "new_items",
+  "unchanged",
+  "not_modified",
+  "rate_limited",
+  "failed",
+  "skipped",
+] as const);
+
+const feedAttemptCompletionSchema = object({
+  cycleRunId: string(),
+  attemptId: string(),
+  feedId: string(),
+  outcome: feedAttemptOutcomeSchema,
+  newItems: number(),
+  errorClass: nullable(picklist(["network", "http", "parse"] as const)),
+  httpStatus: nullable(number()),
+  parserStatus: nullable(
+    picklist(["not_attempted", "success", "fallback", "failure"] as const),
+  ),
+  diagnostic: nullable(string()),
+});
+
+const durableAttemptRowSchema = object({
+  cycle_run_id: string(),
+  feed_id: string(),
+  outcome: nullable(feedAttemptOutcomeSchema),
+  new_items: number(),
+  error_class: nullable(picklist(["network", "http", "parse"] as const)),
+  diagnostic: nullable(string()),
+  ownership_fence: nullable(number()),
+});
+
+const currentFeedRowSchema = object({
+  feed_url: string(),
+  title: nullable(string()),
+  html_url: nullable(string()),
+  etag: nullable(string()),
+  last_modified: nullable(string()),
+  last_successful_poll_at: nullable(number()),
+  last_new_item_discovered_at: nullable(number()),
+  initial_backload_completed_at: nullable(number()),
+  next_poll_at: nullable(number()),
+  consecutive_errors: number(),
+  check_interval_minutes: number(),
+  deactivated_at: nullable(number()),
+  poll_owner_attempt_id: nullable(string()),
+  poll_lease_expires_at: nullable(number()),
+  poll_fence: number(),
+});
+
+function feedAttemptCompletion(
+  value: unknown,
+): FeedAttemptCompletion | undefined {
+  try {
+    return parse(feedAttemptCompletionSchema, value);
+  } catch {
+    return undefined;
+  }
+}
+
+function durableAttemptRow(value: unknown): DurableAttemptRow | undefined {
+  try {
+    return parse(durableAttemptRowSchema, value);
+  } catch {
+    return undefined;
+  }
+}
+
+function currentFeedRow(value: unknown): CurrentFeedRow | undefined {
+  try {
+    return parse(currentFeedRowSchema, value);
+  } catch {
+    return undefined;
+  }
+}
 
 export type PollEvent =
   | ({ kind: "feedAttemptCompleted" } & FeedAttemptCompletion)
@@ -440,10 +554,7 @@ export function createFeedHealth(
 
   /** Reports only the attempt this transition durably cancelled, independently of delivery. */
   function reportCancellation(results: Array<D1Result>): void {
-    // SAFETY: Statement 0 returns the cancelled attempt's terminal evidence.
-    const cancelled = results[0].results[0] as
-      | FeedAttemptCompletion
-      | undefined;
+    const cancelled = feedAttemptCompletion(results[0]?.results[0]);
 
     if (!cancelled) {
       return;
@@ -678,48 +789,14 @@ export function createFeedPoller(
         .bind(feed.id),
     ]);
 
-    // SAFETY: Statement 1 returns the committed predecessor's terminal evidence.
-    const displaced = claimResults[1].results[0] as
-      | FeedAttemptCompletion
-      | undefined;
+    const displaced = feedAttemptCompletion(claimResults[1]?.results[0]);
 
     if (displaced) {
       publish({ kind: "feedAttemptCompleted", ...displaced });
     }
 
-    // SAFETY: Statement 7 selects the durable attempt columns declared below.
-    const durableAttempt = claimResults[7].results[0] as
-      | {
-          cycle_run_id: string;
-          feed_id: string;
-          outcome: FeedAttemptOutcome | null;
-          new_items: number;
-          error_class: FeedAttemptErrorClass | null;
-          diagnostic: string | null;
-          ownership_fence: number | null;
-        }
-      | undefined;
-
-    // SAFETY: Statement 8 selects the Feed columns declared below.
-    const currentFeed = claimResults[8].results[0] as
-      | {
-          feed_url: string;
-          title: string | null;
-          html_url: string | null;
-          etag: string | null;
-          last_modified: string | null;
-          last_successful_poll_at: number | null;
-          last_new_item_discovered_at: number | null;
-          initial_backload_completed_at: number | null;
-          next_poll_at: number | null;
-          consecutive_errors: number;
-          check_interval_minutes: number;
-          deactivated_at: number | null;
-          poll_owner_attempt_id: string | null;
-          poll_lease_expires_at: number | null;
-          poll_fence: number;
-        }
-      | undefined;
+    const durableAttempt = durableAttemptRow(claimResults[7]?.results[0]);
+    const currentFeed = currentFeedRow(claimResults[8]?.results[0]);
 
     if (
       durableAttempt?.cycle_run_id !== attempt.cycleRunId ||
@@ -895,12 +972,12 @@ export function createFeedPoller(
       if (retryAfter) {
         const seconds = Number.parseInt(retryAfter, 10);
 
-        if (!isNaN(seconds)) {
+        if (!Number.isNaN(seconds)) {
           backoffMinutes = Math.max(Math.ceil(seconds / 60), backoffMinutes);
         } else {
           const retryMs = new Date(retryAfter).getTime();
 
-          if (!isNaN(retryMs)) {
+          if (!Number.isNaN(retryMs)) {
             backoffMinutes = Math.max(
               Math.ceil((retryMs - now()) / 60_000),
               backoffMinutes,
@@ -1475,7 +1552,7 @@ export function createFeedPoller(
 
 /** Reports whether this runtime retry performed the terminal guarded write. */
 function didCommitTerminalAttempt(results: Array<D1Result>): boolean {
-  return (results[results.length - 1]?.meta.changes ?? 0) > 0;
+  return (results.at(-1)?.meta.changes ?? 0) > 0;
 }
 
 /** Checks the metadata that would be used for ingestion without altering IDs or URLs. */

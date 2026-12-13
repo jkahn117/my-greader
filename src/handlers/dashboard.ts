@@ -582,13 +582,13 @@ handler.get("/app/api/reading", async (c) => {
       window,
     );
 
-    const lastDate = window[window.length - 1].date;
+    const lastDate = window.at(-1)?.date ?? window[0].date;
 
     const response: ReadingResponse = {
       days,
       timezone,
       windowStart: window[0].start,
-      windowEnd: window[window.length - 1].end,
+      windowEnd: window.at(-1)?.end ?? window[0].end,
       markedRead: summary.daily.reduce((sum, d) => sum + d.count, 0),
       daily: summary.daily.map((d) => ({
         ...d,
@@ -632,7 +632,7 @@ handler.post("/app/api/import", async (c) => {
   const body = await c.req.parseBody();
   const file = body["opml"];
 
-  if (!(file instanceof File)) {
+  if (typeof file === "string" || !file || typeof file.text !== "function") {
     return c.json({ error: "an OPML file is required" }, 400);
   }
 

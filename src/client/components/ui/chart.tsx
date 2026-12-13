@@ -205,7 +205,15 @@ const ChartTooltipContent = forwardRef<
           {payload.map((item, index) => {
             const key = `${nameKey || item.name || item.dataKey || "value"}`;
             const itemConfig = getPayloadConfigFromPayload(config, item, key);
-            const indicatorColor = color || item.payload.fill || item.color;
+            const indicatorColor =
+              color || payloadString(item.payload, "fill") || item.color;
+            const indicatorStyle: CSSProperties & {
+              "--color-bg": string | undefined;
+              "--color-border": string | undefined;
+            } = {
+              "--color-bg": indicatorColor,
+              "--color-border": indicatorColor,
+            };
 
             return (
               <div
@@ -216,7 +224,7 @@ const ChartTooltipContent = forwardRef<
                 )}
               >
                 {formatter && item?.value !== undefined && item.name ? (
-                  formatter(item.value, item.name, item, index, item.payload)
+                  formatter(item.value, item.name, item, index, payload)
                 ) : (
                   <>
                     {itemConfig?.icon ? (
@@ -234,13 +242,7 @@ const ChartTooltipContent = forwardRef<
                               "my-0.5": nestLabel || indicator === "dashed",
                             },
                           )}
-                          style={
-                            // SAFETY: React accepts custom CSS properties at runtime although CSSProperties omits their names.
-                            {
-                              "--color-bg": indicatorColor,
-                              "--color-border": indicatorColor,
-                            } as CSSProperties
-                          }
+                          style={indicatorStyle}
                         />
                       )
                     )}
@@ -340,12 +342,15 @@ ChartLegendContent.displayName = "ChartLegend";
 // Helper to extract item config from a payload.
 type ChartPayloadEntry = TooltipPayloadEntry | LegendPayload;
 
-function payloadString(
-  payload: ChartPayloadEntry,
-  key: string,
-): string | undefined {
-  const value = Object.entries(payload).find(([name]) => name === key)?.[1];
-  const parsed = safeParse(string(), value);
+function payloadString(payload: unknown, key: string): string | undefined {
+  if (typeof payload !== "object" || payload === null) {
+    return undefined;
+  }
+
+  const parsed = safeParse(
+    string(),
+    Object.entries(payload).find(([name]) => name === key)?.[1],
+  );
 
   return parsed.success ? parsed.output : undefined;
 }

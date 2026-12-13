@@ -25,7 +25,7 @@ type AttemptsPage = {
 
 async function attemptsPage(response: Response): Promise<AttemptsPage> {
   // SAFETY: The request targets the in-process route returning this page shape.
-  return (await response.json()) as AttemptsPage;
+  return await response.json<AttemptsPage>();
 }
 
 // Exercise the dashboard API route in the Worker runtime, including deferred work.

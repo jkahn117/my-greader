@@ -204,7 +204,14 @@ function TokenResult({
         {rawToken}
       </code>
       <div className="flex flex-wrap items-center gap-2">
-        <Button ref={copyRef} type="button" size="sm" onClick={copy}>
+        <Button
+          ref={copyRef}
+          type="button"
+          size="sm"
+          onClick={() => {
+            void copy();
+          }}
+        >
           {copyState === "copied" ? "Copied" : "Copy token"}
         </Button>
         <Button
@@ -269,7 +276,9 @@ function CreateTokenForm({
 
   return (
     <form
-      onSubmit={create}
+      onSubmit={(event) => {
+        void create(event);
+      }}
       aria-label="Create API Token"
       className="space-y-2 rounded-lg border bg-muted/50 p-4"
     >
@@ -410,7 +419,9 @@ function TokenRow({
               size="sm"
               variant="destructive"
               disabled={busy}
-              onClick={revoke}
+              onClick={() => {
+                void revoke();
+              }}
             >
               Confirm revoke
             </Button>
@@ -449,7 +460,7 @@ export function AccessPage({ data }: { data: TokensResponse }) {
     setNotice(error ?? `Revoked “${token.name}”.`);
 
     if (!error) {
-      router.invalidate();
+      void router.invalidate();
       // the row's controls disappear; keep focus within the list
       headingRef.current?.focus();
     }
@@ -490,7 +501,7 @@ export function AccessPage({ data }: { data: TokensResponse }) {
               onCreated={(raw) => {
                 setCreating(false);
                 setRawToken(raw);
-                router.invalidate();
+                void router.invalidate();
               }}
               onCancel={() => {
                 setCreating(false);
