@@ -48,7 +48,7 @@ export default {
     env: {
       SUMMARY_QUEUE: bindings.queue<string>({ name: summaryQueue }),
       AI: bindings.ai(),
-      AI_GATEWAY_ID: bindings.text("my-greader"),
+      AI_GATEWAY_ID: bindings.text("default"),
       DB: bindings.d1({
         name: "rss-reader",
         id: "63efba50-bf5f-497c-8f1e-e0c4c341546d",
