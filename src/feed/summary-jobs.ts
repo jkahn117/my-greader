@@ -2,8 +2,15 @@ import { fixtureInference, fixturePage } from "./summary-fixtures";
 import { retrieveArticle } from "./article";
 import type { ArticleFetch } from "./article";
 import { logger } from "../lib/logger";
-import { inferenceResult, prepareInference } from "./summary-inference";
-import type { SummaryInput, SummarySource } from "./summary-inference";
+import { selectedModel, summaryModels } from "../shared/summary-settings";
+import { prepareInference } from "./summary-inference";
+import type { SummarySource } from "./summary-inference";
+import { modelRequest } from "./summary-model";
+import type {
+  ModelResponse,
+  SummaryInput,
+  SummaryResult,
+} from "./summary-model";
 
 const MAX_ATTEMPTS = 3;
 const BATCH_SIZE = 100;
@@ -19,8 +26,9 @@ type Runner = (
   model: string,
   input: SummaryInput,
   options: GatewayOptions,
-) => Promise<AiTextGenerationOutput>;
+) => Promise<ModelResponse>;
 interface Job extends SummarySource {
+  model: string;
   url: string | null;
   hostname: string;
   attempts: number;
@@ -98,6 +106,7 @@ async function reserve(
   db: D1Database,
   id: string,
   claim: string,
+  savedModel: string,
   model: string,
   now: number,
 ) {
@@ -109,21 +118,86 @@ async function reserve(
       AND EXISTS (SELECT 1 FROM summary_settings g JOIN summary_rules r ON r.hostname = item_summaries.hostname
         WHERE g.id = 1 AND g.enabled = 1 AND r.enabled = 1 AND g.model = ?
           AND (item_summaries.reserved_at IS NOT NULL OR NOT (${quotaFull})))`)
-      .bind(now, model, id, claim, now, model, day, day + DAY_MS),
+      .bind(now, model, id, claim, now, savedModel, day, day + DAY_MS),
     skipExcess(db, now),
   ]);
   return result.meta.changes === 1;
 }
 
+// Fixed labels only: Workers AI and AI Gateway descriptions can echo the prompt.
+// https://developers.cloudflare.com/workers-ai/platform/errors/
+// https://developers.cloudflare.com/ai-gateway/reference/troubleshooting/
+const inferenceReasons = new Map<number, string>([
+  [2002, "Model execution failed"],
+  [2005, "No response from provider"],
+  [2009, "Provider credentials rejected"],
+  [2021, "AI Gateway payment error"],
+  [2042, "AI Gateway not enabled for this account"],
+  [2044, "Provider credentials required"],
+  [2049, "Unified Billing unavailable for this request"],
+  [2052, "Insufficient AI Gateway credits"],
+  [3003, "Incomplete request"],
+  [3006, "Request too large"],
+  [3007, "Request timed out"],
+  [3008, "Request aborted"],
+  [3023, "Account blocked"],
+  [3036, "Daily Workers AI allocation exhausted"],
+  [3040, "Model temporarily out of capacity"],
+  [3041, "Account cannot access this model"],
+  [3042, "Invalid model ID"],
+  [5004, "Invalid input data"],
+  [5007, "Model or task not found"],
+  [5016, "Model terms not accepted"],
+  [5018, "Account cannot access this model"],
+  [5028, "Model deprecated"],
+  [5035, "Model requires a Workers Paid plan"],
+  [7003, "AI Gateway rejected the request"],
+]);
+
+/** The AI binding prefixes its error message with a code, often without an HTTP status. */
+function inferenceFailure(error: unknown) {
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? error.status
+      : null;
+  const httpStatus =
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 400 &&
+    status <= 599
+      ? status
+      : null;
+  const match =
+    error instanceof Error
+      ? /^(?:AiGatewayError: )?(\d{4}):/.exec(error.message)
+      : null;
+  const providerCode = match ? Number(match[1]) : null;
+  const details = [];
+  if (httpStatus) {
+    details.push(`HTTP ${httpStatus}`);
+  }
+  if (providerCode) {
+    details.push(
+      `${inferenceReasons.get(providerCode) ?? "Cloudflare error"} (${providerCode})`,
+    );
+  } else if (error instanceof Error && error.name === "TimeoutError") {
+    details.push("Request timed out");
+  } else if (error instanceof Error && error.name === "AbortError") {
+    details.push("Request aborted");
+  }
+  const diagnostic = `AI inference failed: ${details.join(", ") || "No provider code or HTTP status returned"}`;
+  return { httpStatus, providerCode, diagnostic };
+}
+
 /** Only the active lease can publish or release a result, even after deletion and re-ingestion. */
 export async function processSummary(
-  db: D1Database,
+  env: { DB: D1Database; AI_GATEWAY_ID: string; AI_SUMMARY_MODELS: string },
   id: string,
-  gateway: string,
   run: Runner,
   clock = Date.now,
   fetchArticle: ArticleFetch = fetch,
 ) {
+  const db = env.DB;
   const claim = crypto.randomUUID();
   const job = await claimJob(db, id, claim, clock());
   if (!job) {
@@ -134,7 +208,7 @@ export async function processSummary(
   async function finish(
     status: "completed" | "skipped" | "failed" | "pending",
     diagnostic: string | null,
-    result?: ReturnType<typeof inferenceResult>,
+    result?: SummaryResult,
   ) {
     const now = clock();
     const updated = await db
@@ -164,6 +238,13 @@ export async function processSummary(
   if (job.overLimit) {
     return finish("skipped", "Daily limit reached");
   }
+  const model = selectedModel(summaryModels(env.AI_SUMMARY_MODELS), job.model);
+  if (!model) {
+    return finish(
+      "failed",
+      "Missing or invalid AI_SUMMARY_MODELS configuration",
+    );
+  }
   const page = job.requiresRetrieval
     ? await retrieveArticle(job.url, job.hostname, fetchArticle)
     : undefined;
@@ -177,37 +258,48 @@ export async function processSummary(
   if ("error" in request) {
     return finish("failed", request.error);
   }
-  if (!(await reserve(db, id, claim, job.model, clock()))) {
+  if (!(await reserve(db, id, claim, job.model, model, clock()))) {
     return finish("skipped", "Daily limit reached or summary settings changed");
   }
 
-  let response: AiTextGenerationOutput;
+  const { input, read } = modelRequest(
+    model,
+    request.instructions,
+    request.article,
+  );
+  let response: ModelResponse;
   try {
-    response = await run(job.model, request.input, {
-      id: gateway,
+    response = await run(model, input, {
+      id: env.AI_GATEWAY_ID,
       collectLog: false,
       skipCache: true,
       retries: { maxAttempts: 1 },
       requestTimeoutMs: 60_000,
     });
   } catch (error) {
-    // Provider error messages can contain the prompt. Store only a fixed category.
-    const status =
-      error && typeof error === "object" && "status" in error
-        ? error.status
-        : null;
+    const failure = inferenceFailure(error);
+    const { httpStatus } = failure;
     const permanent =
-      typeof status === "number" &&
-      status >= 400 &&
-      status < 500 &&
-      status !== 408 &&
-      status !== 429;
-    return finish(
-      permanent || job.attempts >= MAX_ATTEMPTS ? "failed" : "pending",
-      "AI inference request failed",
-    );
+      (failure.providerCode !== null &&
+        [2009, 2021, 2042, 2044, 2049, 2052, 5028].includes(
+          failure.providerCode,
+        )) ||
+      (httpStatus !== null &&
+        httpStatus < 500 &&
+        httpStatus !== 408 &&
+        httpStatus !== 429);
+    const retry = !permanent && job.attempts < MAX_ATTEMPTS;
+    logger.warn("AI inference request failed", {
+      itemId: id,
+      hostname: job.hostname,
+      model,
+      attempt: job.attempts,
+      retry,
+      ...failure,
+    });
+    return finish(retry ? "pending" : "failed", failure.diagnostic);
   }
-  const result = inferenceResult(response);
+  const result = read(response);
   return result.text
     ? finish("completed", null, result)
     : finish("failed", "Invalid AI response", result);
@@ -218,7 +310,12 @@ export async function consumeSummaries(
   batch: Pick<MessageBatch<unknown>, "messages">,
   env: Pick<
     Env,
-    "DB" | "AI" | "AI_GATEWAY_ID" | "DEV_MODE" | "SUMMARY_DEMO_PAGE"
+    | "DB"
+    | "AI"
+    | "AI_GATEWAY_ID"
+    | "AI_SUMMARY_MODELS"
+    | "DEV_MODE"
+    | "SUMMARY_DEMO_PAGE"
   >,
 ) {
   const request: ArticleFetch =
@@ -238,16 +335,7 @@ export async function consumeSummaries(
       continue;
     }
     try {
-      if (
-        await processSummary(
-          env.DB,
-          message.body,
-          env.AI_GATEWAY_ID,
-          run,
-          Date.now,
-          request,
-        )
-      ) {
+      if (await processSummary(env, message.body, run, Date.now, request)) {
         message.retry({ delaySeconds: 60 });
       } else {
         message.ack();

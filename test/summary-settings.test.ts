@@ -5,12 +5,11 @@ import {
 } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import worker from "../src/index";
-import { summaryModels } from "../src/shared/summary-settings";
 
 const origin = "https://reader.example.org";
 const settings = {
   enabled: true,
-  model: summaryModels[1],
+  model: "@cf/test/alternate",
   defaultPrompt: "Explain.",
   dailyLimit: 7,
 };
@@ -80,6 +79,10 @@ it.each([
   { dailyLimit: "7" },
   { enabled: 1 },
   { model: "not supported" },
+  { model: "@cf/test/unlisted" },
+  { model: "anthropic/claude-unlisted" },
+  { model: "@cf/meta/llama-3.1-8b-instruct-fp8" },
+  { model: "@cf/meta/llama-3.2-3b-instruct" },
   { gateway: "override" },
   { defaultPrompt: "  " },
   { defaultPrompt: "🌍".repeat(1001) },
@@ -137,6 +140,11 @@ it("persists normalized rules, prevents duplicate edits, and checks both sides o
     200,
   );
   expect(await (await request("")).json()).toEqual({
+    models: [
+      "@cf/test/default",
+      "@cf/test/alternate",
+      "anthropic/claude-haiku-4.5",
+    ],
     today: { used: 0, completed: 0, failed: 0, skipped: 0 },
     activity: [],
     settings,

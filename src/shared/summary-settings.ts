@@ -1,9 +1,3 @@
-// Only models with the Workers AI messages/response contract verified for this adapter.
-export const summaryModels = [
-  "@cf/meta/llama-3.1-8b-instruct-fp8",
-  "@cf/meta/llama-3.2-3b-instruct",
-] as const;
-
 export const promptBytes = 4000;
 
 export type SummarySettings = {
@@ -31,7 +25,29 @@ export type SummaryActivity = {
   completionTokens: number | null;
 };
 
+/** Reject unknown provider routes before they can receive article text. */
+export function summaryModels(value: string | undefined): Array<string> {
+  const models = value?.split(",").map((model) => model.trim());
+  if (
+    !models?.every((model) =>
+      /^(?:@cf\/[\w-]+\/|anthropic\/claude-)[\w.-]+$/.test(model),
+    )
+  ) {
+    return [];
+  }
+  return [...new Set(models)];
+}
+
+/** Keep the saved preference intact when a deployment removes a model. */
+export function selectedModel(
+  models: Array<string>,
+  saved: string,
+): string | undefined {
+  return models.includes(saved) ? saved : models[0];
+}
+
 export type SummaryConfiguration = {
+  models: Array<string>;
   today: { used: number; completed: number; failed: number; skipped: number };
   activity: Array<SummaryActivity>;
   settings: SummarySettings;

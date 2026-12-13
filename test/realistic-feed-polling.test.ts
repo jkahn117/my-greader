@@ -214,7 +214,7 @@ describe("realistic Feed Polling", () => {
     expect(item.content).toContain("Reader-only detail.");
     const run = vi.fn(async () => ({ response: "Summary" }));
     const request = vi.fn(async () => new Response(null, { status: 403 }));
-    await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    await processSummary(env, item.id, run, Date.now, request);
     expect(request).not.toHaveBeenCalled();
     expect(JSON.stringify(run.mock.calls)).toContain("The shop clears");
     expect(JSON.stringify(run.mock.calls)).not.toContain("Reader-only detail.");
@@ -227,7 +227,7 @@ describe("realistic Feed Polling", () => {
 
   it("applies dashboard prompts by article hostname on a multi-domain Feed", async () => {
     const feedId = await subscribeToFixture("https://feeds.example.test/rss");
-    const model = "@cf/meta/llama-3.2-3b-instruct";
+    const model = "@cf/test/alternate";
     await save("", {
       enabled: true,
       model,
@@ -274,7 +274,7 @@ describe("realistic Feed Polling", () => {
       const run = vi.fn(async (...args: Parameters<typeof fixtureInference>) =>
         fixtureInference(...args),
       );
-      await processSummary(env.DB, item.id, "fixture", run, Date.now, request);
+      await processSummary(env, item.id, run, Date.now, request);
       expect(run).toHaveBeenCalledWith(
         model,
         expect.objectContaining({
@@ -356,7 +356,7 @@ describe("realistic Feed Polling", () => {
     );
     const run = vi.fn(async () => ({ response: "<b>17 seconds</b>" }));
     for (const item of original) {
-      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+      await processSummary(env, item.id, run, Date.now, request);
     }
     expect(request).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(1);
@@ -409,7 +409,7 @@ describe("realistic Feed Polling", () => {
           headers: { "Content-Type": "text/plain" },
         }),
     );
-    await processSummary(env.DB, full.id, "demo", run, Date.now, request);
+    await processSummary(env, full.id, run, Date.now, request);
     expect(request).not.toHaveBeenCalled();
     expect(JSON.stringify(run.mock.calls)).toContain("Complete body.");
     expect(
@@ -419,7 +419,7 @@ describe("realistic Feed Polling", () => {
         .bind(full.id)
         .first(),
     ).toEqual({ alternate_feed_body: null });
-    await processSummary(env.DB, truncated.id, "demo", run, Date.now, request);
+    await processSummary(env, truncated.id, run, Date.now, request);
     expect(request).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(run.mock.calls)).toContain(
       "The full plain text article.",
@@ -444,7 +444,7 @@ describe("realistic Feed Polling", () => {
       expect(item.content).toBe(content);
       const request = vi.fn(async () => new Response("Complete linked text."));
       const run = vi.fn(async () => ({ response: "ok" }));
-      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+      await processSummary(env, item.id, run, Date.now, request);
       expect(request).toHaveBeenCalledOnce();
       expect(JSON.stringify(run.mock.calls)).toContain("Complete linked text.");
       expect(JSON.stringify(run.mock.calls)).not.toContain(content);
@@ -468,7 +468,7 @@ describe("realistic Feed Polling", () => {
     );
     const run = vi.fn(async () => ({ response: "ok" }));
     for (const item of items) {
-      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+      await processSummary(env, item.id, run, Date.now, request);
     }
     expect(request).toHaveBeenCalledTimes(bodies.length);
     expect(run).not.toHaveBeenCalled();
@@ -504,7 +504,7 @@ describe("realistic Feed Polling", () => {
     await pollResponse(feedId, 1, rss(old));
     const settings = {
       enabled: true,
-      model: "@cf/meta/llama-3.2-3b-instruct",
+      model: "@cf/test/alternate",
       defaultPrompt: "Explain it.",
       dailyLimit: 25,
     };

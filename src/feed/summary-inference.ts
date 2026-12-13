@@ -1,42 +1,12 @@
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { html } from "hono/html";
-import {
-  integer,
-  minValue,
-  number,
-  object,
-  optional,
-  pipe,
-  safeParse,
-  string,
-  strictTuple,
-} from "valibot";
 import { removeHiddenText } from "../lib/readability";
 import { endsInTeaser } from "./article-completeness";
-import { summaryText } from "./summaries";
-
-import { summaryModels, promptBytes } from "../shared/summary-settings";
-
-const models = new Set<string>(summaryModels);
-const tokens = optional(pipe(number(), integer(), minValue(0)));
-const usageSchema = object({
-  usage: object({ prompt_tokens: tokens, completion_tokens: tokens }),
-});
-const responseSchema = object({
-  response: string(),
-  tool_calls: optional(strictTuple([])),
-  usage: optional(object({ prompt_tokens: tokens, completion_tokens: tokens })),
-});
-
-export type SummaryInput = {
-  messages: Array<{ role: "system" | "user"; content: string }>;
-  max_tokens: number;
-};
+import { promptBytes } from "../shared/summary-settings";
 
 export interface SummarySource {
   content: string | null;
-  model: string;
   prompt: string;
   extension: string;
 }
@@ -111,10 +81,7 @@ function articleText(
 export function prepareInference(
   source: SummarySource,
   page?: { content: string; format: "html" | "plain" },
-): { error: string } | { input: SummaryInput } {
-  if (!models.has(source.model)) {
-    return { error: "Unsupported summary model" };
-  }
+): { error: string } | { instructions: string; article: string } {
   let article: string | null;
   try {
     article = page
@@ -147,29 +114,5 @@ export function prepareInference(
   ) {
     return { error: "Article or prompt exceeds input limit" };
   }
-  return {
-    input: {
-      messages: [
-        { role: "system", content: instructions },
-        { role: "user", content: article },
-      ],
-      max_tokens: 1024,
-    },
-  };
-}
-
-/** Reject malformed results and never persist model HTML or tool calls as instructions. */
-export function inferenceResult(value: unknown) {
-  const result = safeParse(responseSchema, value);
-  if (!result.success) {
-    const reported = safeParse(usageSchema, value);
-    return {
-      text: null,
-      usage: reported.success ? reported.output.usage : undefined,
-    };
-  }
-  return {
-    text: summaryText(result.output.response),
-    usage: result.output.usage,
-  };
+  return { instructions, article };
 }

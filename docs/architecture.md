@@ -40,6 +40,10 @@ The consumer accepts only HTTPS on the rule's exact DNS hostname and default por
 
 For both sources, Linkedom removes hidden and non-article elements before Readability extracts plain text. The model receives up to 4000 UTF-8 bytes of trusted instructions and 24,000 bytes of untrusted article text in separate messages, without tools. Visible instructions in an article can still affect accuracy. The Worker asks for at most 1024 output tokens and rejects blank or malformed responses and text over 8192 UTF-16 code units.
 
+The dashboard and queue consumer use the ordered `AI_SUMMARY_MODELS` binding. D1 stores the preferred model in `summary_settings`. If the preference is absent from the list, the first configured model takes its place without changing the preference. An empty or malformed list blocks inference before reservation. The reservation checks that the preference has not changed and records the actual model in `item_summaries`. Workers AI error 5028 ends the job immediately.
+
+The summary adapter pairs each request format with its response parser. Workers AI gets system and user messages. Claude gets a separate `system` field and one user message through AI Gateway. The adapter accepts Workers AI text responses, completed chat answers, and completed Anthropic text blocks. It maps usage to the same token counts even when rejecting partial output or tool calls.
+
 The consumer checks capacity before retrieval. A guarded D1 batch reserves capacity immediately before inference and marks pending or expired unreserved work skipped when the last slot fills, including Items not yet sent to the Queue. Dispatch also skips excess before selecting the next batch. The default limit is 25 distinct Items per UTC day. Failed calls count. Retries reuse the original reservation, even across midnight. Disabled and excess work is skipped, not deferred. The consumer allows three attempts. A crash after inference but before saving can cause another model call. Gateway request logging and caching are disabled for these calls.
 
 ## Request and polling flow

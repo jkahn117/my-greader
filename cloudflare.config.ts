@@ -49,6 +49,9 @@ export default {
       SUMMARY_QUEUE: bindings.queue<string>({ name: summaryQueue }),
       AI: bindings.ai(),
       AI_GATEWAY_ID: bindings.text("default"),
+      AI_SUMMARY_MODELS: bindings.text(
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast,anthropic/claude-haiku-4.5",
+      ),
       DB: bindings.d1({
         name: "rss-reader",
         id: "63efba50-bf5f-497c-8f1e-e0c4c341546d",

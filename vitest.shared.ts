@@ -24,6 +24,9 @@ export async function createWorkersTestConfig({
           },
           bindings: {
             TEST_MIGRATIONS: JSON.stringify(migrations),
+            AI_SUMMARY_MODELS:
+              "@cf/test/default, @cf/test/alternate, anthropic/claude-haiku-4.5",
+            AI_GATEWAY_ID: "my-gateway",
             DEV_MODE: developmentAuth ? "true" : "false",
             CF_ACCESS_AUD: "test-access-audience",
             CF_ACCESS_ISSUER: "https://test-team.cloudflareaccess.com",

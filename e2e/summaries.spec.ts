@@ -33,10 +33,11 @@ test("configure summaries and follow an exact rule from Feed detail", async ({
     page.getByText("No domain rules match recent Items."),
   ).toBeVisible();
   await page.getByRole("link", { name: "Manage rules" }).press("Enter");
+  const model = await page.getByLabel("Model").inputValue();
+  expect(model).toMatch(/^@cf\//);
   await page.getByLabel("Enable AI summaries").press("Space");
   await page.getByLabel("Daily Item limit").fill("7");
   await page.getByLabel("Default prompt").fill("Explain the article.");
-  await page.getByLabel("Model").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Save settings" }).press("Enter");
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add domain" }).press("Enter");
@@ -51,9 +52,7 @@ test("configure summaries and follow an exact rule from Feed detail", async ({
   await page.getByRole("link", { name: "alpha.example.com" }).press("Enter");
   await expect(page).toHaveURL(/summaries#alpha.example.com$/);
   await expect(page.getByLabel("Daily Item limit")).toHaveValue("7");
-  await expect(page.getByLabel("Model")).toHaveValue(
-    "@cf/meta/llama-3.2-3b-instruct",
-  );
+  await expect(page.getByLabel("Model")).toHaveValue(model);
   await page
     .getByRole("button", { name: "Edit alpha.example.com" })
     .press("Enter");
