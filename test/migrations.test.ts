@@ -12,6 +12,9 @@ import {
 /** Rebuilds this test file's isolated D1 database at the recorded legacy boundary. */
 async function rebuildLegacyDatabase(migrations: Array<D1Migration>) {
   await env.DB.exec(`
+    DROP TABLE IF EXISTS item_summaries;
+    DROP TABLE IF EXISTS summary_rules;
+    DROP TABLE IF EXISTS summary_settings;
     DROP TABLE IF EXISTS item_state;
     DROP TABLE IF EXISTS api_tokens;
     DROP TABLE IF EXISTS subscriptions;
@@ -50,6 +53,15 @@ describe("legacy data migration", () => {
     await applyD1Migrations(env.DB, additiveMigrations, "additive_migrations");
 
     expect(await readLegacyState(env.DB)).toEqual(legacyExpectedState);
+
+    expect(
+      await env.DB.prepare(
+        "SELECT enabled, daily_limit FROM summary_settings",
+      ).first(),
+    ).toEqual({ enabled: 0, daily_limit: 25 });
+    expect(
+      await env.DB.prepare("SELECT * FROM item_summaries").first(),
+    ).toBeNull();
 
     const legacyItems = await env.DB.prepare(
       "SELECT first_ingestion_attempt_id FROM items ORDER BY id",

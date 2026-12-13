@@ -11,6 +11,7 @@
  */
 import { and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { renderSummary } from "./summaries";
 import { getDb } from "../lib/db";
 import { encodeContinuation, toGreaderItemId } from "../lib/crypto";
 import type { ContinuationCursor } from "../lib/crypto";
@@ -26,6 +27,7 @@ export interface StreamScope {
 
 export type ItemRow = {
   item: typeof itemsTable.$inferSelect;
+  summary: string | null;
   feedId: string;
   feedTitle: string | null;
   htmlUrl: string | null;
@@ -53,7 +55,9 @@ export function toGReaderItem(r: ItemRow) {
     title: r.item.title ?? "",
     canonical: [{ href: r.item.url ?? "" }],
     alternate: [{ href: r.item.url ?? "", type: "text/html" }],
-    summary: { content: r.item.content ?? "" },
+    summary: {
+      content: renderSummary(r.summary, r.item.url) ?? r.item.content ?? "",
+    },
     author: r.item.author ?? "",
     published: publishedSec,
     updated: publishedSec,
@@ -163,16 +167,17 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
     return conditions;
   }
 
-  /** Returns one ordered page while keeping scope predicates inside the module. */
-  async function queryPage(
-    params: ScopeParams & { limit: number },
-  ): Promise<PageResult> {
-    const { userId, limit } = params;
-    const conditions = await resolveScope(params);
-
-    const rows: Array<ItemRow> = await d
+  /** Both content paths share visibility checks and the live summary policy. */
+  function contentQuery(userId: string) {
+    return d
       .select({
         item: items,
+        summary: sql<string | null>`(
+          SELECT s.summary FROM item_summaries s
+          JOIN summary_rules r ON r.hostname = s.hostname AND r.enabled = 1
+          JOIN summary_settings g ON g.id = 1 AND g.enabled = 1
+          WHERE s.item_id = ${items.id} AND s.status = 'completed'
+        )`,
         feedId: feeds.id,
         feedTitle: feeds.title,
         htmlUrl: feeds.htmlUrl,
@@ -185,7 +190,17 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
       .leftJoin(
         itemState,
         and(eq(itemState.itemId, items.id), eq(itemState.userId, userId)),
-      )
+      );
+  }
+
+  /** Returns one ordered page while keeping scope predicates inside the module. */
+  async function queryPage(
+    params: ScopeParams & { limit: number },
+  ): Promise<PageResult> {
+    const { userId, limit } = params;
+    const conditions = await resolveScope(params);
+
+    const rows: Array<ItemRow> = await contentQuery(userId)
       .where(and(...conditions))
       .orderBy(desc(items.publishedAt), desc(items.id))
       .limit(limit + 1);
@@ -266,23 +281,9 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
     for (let offset = 0; offset < ids.length; offset += batchSize) {
       const batch = ids.slice(offset, offset + batchSize);
 
-      const batchRows = await d
-        .select({
-          item: items,
-          feedId: feeds.id,
-          feedTitle: feeds.title,
-          htmlUrl: feeds.htmlUrl,
-          isRead: itemState.isRead,
-          isStarred: itemState.isStarred,
-        })
-        .from(items)
-        .innerJoin(feeds, eq(items.feedId, feeds.id))
-        .innerJoin(subscriptions, eq(subscriptions.feedId, feeds.id))
-        .leftJoin(
-          itemState,
-          and(eq(itemState.itemId, items.id), eq(itemState.userId, userId)),
-        )
-        .where(and(eq(subscriptions.userId, userId), inArray(items.id, batch)));
+      const batchRows = await contentQuery(userId).where(
+        and(eq(subscriptions.userId, userId), inArray(items.id, batch)),
+      );
 
       rows.push(...batchRows);
     }

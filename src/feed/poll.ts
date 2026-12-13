@@ -16,6 +16,7 @@ import { getDb } from "../lib/db";
 import { deriveItemId } from "../lib/crypto";
 import { extractReadableContent } from "../lib/readability";
 import { parseFeedLenient } from "../lib/feed-parser-fallback";
+import { articleUrl } from "./summaries";
 import { readFeedResponse } from "./response-body";
 import {
   cycleRuns,
@@ -73,7 +74,8 @@ type ItemCommitRow = {
   author: string | null;
   publishedAt: number;
   fetchedAt: number;
-  firstIngestionAttemptId: string;
+  hostname: string | null;
+  requiresRetrieval: boolean;
 };
 
 export type FeedToCheck = {
@@ -1089,33 +1091,38 @@ export function createFeedPoller(
             return null;
           }
 
+          const raw = [
+            item.content,
+            item.contentEncoded,
+            item.summary,
+            item.contentSnippet,
+          ]
+            .filter((content): content is string => Boolean(content))
+            .reduce<string>(
+              (best, c) => (c.length > best.length ? c : best),
+              "",
+            );
+
+          const cleaned =
+            raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
+
+          const content = trimContent(cleaned, MAX_CONTENT_BYTES);
+          const hostname =
+            articleUrl(itemUrl)?.hostname.replace(/\.$/, "") ?? null;
+
           return {
             id: await deriveItemId(guid),
             feedId: feed.id,
             title: item.title ?? null,
             url: itemUrl,
-            content: (() => {
-              const raw = [
-                item.content,
-                item.contentEncoded,
-                item.summary,
-                item.contentSnippet,
-              ]
-                .filter((content): content is string => Boolean(content))
-                .reduce<string>(
-                  (best, c) => (c.length > best.length ? c : best),
-                  "",
-                );
-
-              const cleaned =
-                raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
-
-              return trimContent(cleaned, MAX_CONTENT_BYTES);
-            })(),
+            hostname,
+            content,
+            // Both parsers map RSS content:encoded and Atom content here.
+            requiresRetrieval:
+              !raw || raw !== item.contentEncoded || content !== cleaned,
             author: item.creator ?? item.author ?? null,
             publishedAt: item.isoDate ? new Date(item.isoDate).getTime() : time,
             fetchedAt: time,
-            firstIngestionAttemptId: attempt.attemptId,
           };
         }),
       )
@@ -1153,9 +1160,9 @@ export function createFeedPoller(
     );
 
     const completedAt = now();
-    const itemJsonChunks = chunkItemRows(toInsert);
+    const itemChunks = chunkItemRows(toInsert);
 
-    const commitStatements = itemJsonChunks.map((itemJson) =>
+    const commitStatements = itemChunks.map(({ itemJson }) =>
       dbBinding
         .prepare(
           `INSERT INTO items
@@ -1192,6 +1199,31 @@ export function createFeedPoller(
           completedAt,
         ),
     );
+
+    // Match only the winning URL for each newly inserted ID. A duplicate
+    // GUID can point at another domain, including within a single response.
+    for (const { candidates } of itemChunks) {
+      if (!candidates.length) {
+        continue;
+      }
+      commitStatements.push(
+        dbBinding
+          .prepare(
+            `INSERT INTO item_summaries (item_id, hostname, requires_retrieval, created_at)
+            SELECT i.id, r.hostname, json_extract(j.value, '$.requiresRetrieval'), i.fetched_at
+              FROM summary_settings g
+              CROSS JOIN json_each(?) j
+              JOIN summary_rules r ON r.hostname = json_extract(j.value, '$.hostname')
+              JOIN items i ON i.id = json_extract(j.value, '$.id')
+                          AND i.url = json_extract(j.value, '$.url')
+              JOIN feed_poll_attempts a ON a.id = i.first_ingestion_attempt_id
+             WHERE g.id = 1 AND g.enabled = 1 AND r.enabled = 1
+               AND a.id = ? AND a.outcome IS NULL
+            ON CONFLICT(item_id) DO NOTHING`,
+          )
+          .bind(JSON.stringify(candidates), attempt.attemptId),
+      );
+    }
 
     commitStatements.push(
       dbBinding
@@ -1502,9 +1534,14 @@ function didCommitTerminalAttempt(results: Array<D1Result>): boolean {
 }
 
 /** Packs Item rows below D1's 2 MB bound-value limit for one atomic batch. */
-function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
+function chunkItemRows(rows: Array<ItemCommitRow>) {
+  type Candidate = Pick<
+    ItemCommitRow,
+    "id" | "url" | "hostname" | "requiresRetrieval"
+  >;
   const encoder = new TextEncoder();
-  const chunks: Array<string> = [];
+  const chunks: Array<{ itemJson: string; candidates: Array<Candidate> }> = [];
+  let candidates: Array<Candidate> = [];
   let current: Array<string> = [];
   let currentBytes = 2;
 
@@ -1517,17 +1554,23 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
       current.length > 0 &&
       currentBytes + separatorBytes + rowBytes > MAX_D1_JSON_PARAMETER_BYTES
     ) {
-      chunks.push(`[${current.join(",")}]`);
+      chunks.push({ itemJson: `[${current.join(",")}]`, candidates });
+      candidates = [];
       current = [];
       currentBytes = 2;
     }
 
+    // Never bind the article body twice in the same D1 batch.
+    const { id, url, hostname, requiresRetrieval } = row;
+    if (hostname) {
+      candidates.push({ id, url, hostname, requiresRetrieval });
+    }
     current.push(serialized);
     currentBytes += (current.length === 1 ? 0 : 1) + rowBytes;
   }
 
   if (current.length > 0) {
-    chunks.push(`[${current.join(",")}]`);
+    chunks.push({ itemJson: `[${current.join(",")}]`, candidates });
   }
 
   return chunks;

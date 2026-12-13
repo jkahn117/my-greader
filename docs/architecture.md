@@ -19,6 +19,8 @@ The main runtime components are:
 - `feeds` holds canonical Feed records shared by subscribers. A Feed is polled once per cycle regardless of how many Users subscribe to it.
 - `subscriptions` records each User's relationship to a Feed, including custom title and Folder.
 - `items` stores shared Item content. `item_state` stores each User's read and starred state.
+- `summary_settings` defaults to off. During ingestion, the same D1 batch records a pending `item_summaries` row only for Items first inserted by that attempt whose normalized article hostname matches an enabled `summary_rules` row. The Feed hostname plays no part. Deleting an Item cascades to its summary.
+- Both GReader content queries check the current switches and return escaped, labeled text and the original link only for a valid completion. All other cases use `items.content`. Nothing schedules inference yet. The [local summary demo](operator/summary-demo.md) supplies a fixed completion.
 - `api_tokens` stores hashes and lifecycle metadata, never raw API Tokens.
 - `cycle_runs` and `feed_poll_attempts` record polling progress and outcomes for the dashboard and troubleshooting.
 

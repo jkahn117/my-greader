@@ -7,7 +7,15 @@ import worker from "../src/index";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { safeParse, string } from "valibot";
-import { cycleRuns, feeds, items, itemState, users } from "../src/db/schema";
+import { createRetentionManager } from "../src/feed/retention";
+import {
+  apiTokens,
+  cycleRuns,
+  feeds,
+  items,
+  itemState,
+  users,
+} from "../src/db/schema";
 import { createFeedPoller, createFeedHealth } from "../src/feed/poll";
 import type {
   FeedPollResult,
@@ -15,7 +23,7 @@ import type {
   FeedTransport,
 } from "../src/feed/poll";
 import { createSubscriptionLifecycle } from "../src/feed/subscriptions";
-import { deriveItemId } from "../src/lib/crypto";
+import { deriveItemId, sha256 } from "../src/lib/crypto";
 import { getDb } from "../src/lib/db";
 import atomAlternateLinks from "./fixtures/feeds/atom-alternate-links.xml?raw";
 import malformedRecoverableRss from "./fixtures/feeds/malformed-recoverable-rss.xml?raw";
@@ -122,6 +130,32 @@ async function feedDashboard(): Promise<string> {
   return response.text();
 }
 
+const article = (id: string, host: string) => `<item>
+      <guid>${id}</guid><title>${id}</title><author>Ada</author>
+      <link>https://${host}/post?a=1&amp;b=2</link>
+      <description>Original</description></item>`;
+const rss = (body: string) =>
+  `<rss version="2.0"><channel><title>News</title>${body}</channel></rss>`;
+
+/** Exercise the real Reader middleware with the fixture API Token. */
+async function readStream(path: string) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("http://localhost/reader/api/0/stream/" + path, {
+      headers: { Authorization: "GoogleLogin auth=fixture" },
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+  return (
+    await response.json<{
+      items: Array<{ title: string; summary: { content: string } }>;
+    }>()
+  ).items;
+}
+
 beforeEach(async () => {
   await env.DB.exec("DELETE FROM item_state");
   await env.DB.exec("DELETE FROM api_tokens");
@@ -135,6 +169,113 @@ beforeEach(async () => {
 });
 
 describe("realistic Feed Polling", () => {
+  it("switches both Reader responses only for eligible new Items and retains starred summaries", async () => {
+    const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+    const db = getDb(env.DB);
+    await db.insert(apiTokens).values({
+      id: "reader",
+      userId: "dev-user-id",
+      name: "Reader",
+      tokenHash: await sha256("fixture"),
+      createdAt: POLLED_AT,
+    });
+    const old = article("old", "blog.example.test");
+    await pollResponse(feedId, 1, rss(old));
+    await env.DB.exec("UPDATE summary_settings SET enabled = 1");
+    await env.DB.exec(
+      "INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('blog.example.test', 1, 1, 1)",
+    );
+    const body = rss(
+      old +
+        article("new", "BLOG.example.test.") +
+        article("other", "sub.blog.example.test"),
+    );
+    expect(await pollResponse(feedId, 2, body)).toMatchObject({ newItems: 2 });
+    const id = await deriveItemId("new");
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT item_id, status, requires_retrieval FROM item_summaries",
+        ).all()
+      ).results,
+    ).toEqual([{ item_id: id, status: "pending", requires_retrieval: 1 }]);
+    await db
+      .insert(itemState)
+      .values({ itemId: id, userId: "dev-user-id", isRead: 1, isStarred: 1 });
+
+    // Compare the entire wire Item so a change outside summary.content fails.
+    const page = "contents?s=user/-/state/com.google/reading-list";
+    const byId = "items/contents?i=tag:google.com,2005:reader/item/" + id;
+    const [original] = await readStream(byId);
+    expect(original).toMatchObject({
+      title: "new",
+      author: "Ada",
+      summary: { content: "Original" },
+      categories: [
+        "user/-/state/com.google/reading-list",
+        "user/-/state/com.google/read",
+        "user/-/state/com.google/starred",
+      ],
+    });
+    async function checkBoth(content: string) {
+      const expected = { ...original, summary: { content } };
+      expect(await readStream(byId)).toEqual([expected]);
+      const rows = await readStream(page);
+      expect(rows).toContainEqual(expected);
+      expect(
+        rows
+          .filter((row) => row.title !== "new")
+          .map((row) => row.summary.content),
+      ).toEqual(["Original", "Original"]);
+    }
+    await checkBoth("Original");
+    const rendered =
+      '<p><strong>AI summary</strong></p>\n    <p>&lt;b&gt;A &amp; B&lt;/b&gt;</p>\n    <p><a href="https://blog.example.test./post?a=1&amp;b=2">Read original article</a></p>';
+    await env.DB.exec(
+      "UPDATE item_summaries SET status = 'completed', summary = '<b>A & B</b>'",
+    );
+    await pollResponse(feedId, 3, body);
+    await checkBoth(rendered);
+    for (const table of ["summary_settings", "summary_rules"]) {
+      await env.DB.exec(`UPDATE ${table} SET enabled = 0`);
+      await checkBoth("Original");
+      await env.DB.exec(`UPDATE ${table} SET enabled = 1`);
+    }
+    for (const status of ["failed", "skipped", "pending"]) {
+      await env.DB.prepare("UPDATE item_summaries SET status = ?")
+        .bind(status)
+        .run();
+      await checkBoth("Original");
+    }
+    for (const invalid of [null, "   ", "x".repeat(8193)]) {
+      await env.DB.prepare(
+        "UPDATE item_summaries SET status = 'completed', summary = ?",
+      )
+        .bind(invalid)
+        .run();
+      await checkBoth("Original");
+    }
+    await env.DB.exec("UPDATE item_summaries SET summary = 'Valid completion'");
+    await env.DB.exec("DELETE FROM subscriptions");
+    expect(await readStream(page)).toEqual([]);
+    expect(await readStream(byId)).toEqual([]);
+    const retention = createRetentionManager(
+      env.DB,
+      () => POLLED_AT + 40 * 86_400_000,
+    );
+    await retention.purge(30);
+    expect(
+      await env.DB.prepare("SELECT item_id FROM item_summaries").first(
+        "item_id",
+      ),
+    ).toBe(id);
+    await env.DB.exec("UPDATE item_state SET is_starred = 0");
+    await retention.purge(30);
+    expect(
+      await env.DB.prepare("SELECT item_id FROM item_summaries").first(),
+    ).toBeNull();
+  });
+
   it.each([
     {
       name: "absent Content-Type",
