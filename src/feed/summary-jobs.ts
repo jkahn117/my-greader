@@ -1,0 +1,201 @@
+import { logger } from "../lib/logger";
+import { inferenceResult, prepareInference } from "./summary-inference";
+import type { SummaryInput, SummarySource } from "./summary-inference";
+
+const MAX_ATTEMPTS = 3;
+const CLAIM_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+const available = `(status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))`;
+
+type SummaryQueue = Pick<Queue<string>, "sendBatch">;
+type Runner = (
+  model: string,
+  input: SummaryInput,
+  options: GatewayOptions,
+) => Promise<AiTextGenerationOutput>;
+interface Job extends SummarySource {
+  attempts: number;
+  enabled: number;
+  requiresRetrieval: number;
+}
+
+/** The pending rows are the outbox. A lost send or expired claim remains discoverable. */
+export async function dispatchSummaries(db: D1Database, queue: SummaryQueue) {
+  const { results } = await db
+    .prepare(`SELECT item_id FROM item_summaries WHERE ${available}
+    ORDER BY created_at, item_id LIMIT 100`)
+    .bind(Date.now())
+    .all<{ item_id: string }>();
+  if (results.length) {
+    await queue.sendBatch(results.map(({ item_id }) => ({ body: item_id })));
+  }
+}
+
+/** Claim and read the winning Item and current policy in one transaction. */
+async function claimJob(
+  db: D1Database,
+  id: string,
+  claim: string,
+  now: number,
+) {
+  const [, , row] = await db.batch<Job>([
+    // A crash during the last attempt must not grant a fourth inference.
+    db
+      .prepare(`UPDATE item_summaries SET status = 'failed', completed_at = ?,
+        diagnostic = 'Final processing claim expired', claim_id = NULL, claim_expires_at = NULL
+      WHERE item_id = ? AND attempts >= ? AND ${available}`)
+      .bind(now, id, MAX_ATTEMPTS, now),
+    db
+      .prepare(`UPDATE item_summaries SET status = 'processing', claim_id = ?, claim_expires_at = ?,
+        attempts = attempts + 1
+      WHERE item_id = ? AND ${available}`)
+      .bind(claim, now + CLAIM_MS, id, now),
+    db
+      .prepare(`SELECT s.attempts, s.requires_retrieval AS requiresRetrieval, i.content,
+      g.model, g.default_prompt AS prompt, r.prompt_extension AS extension,
+      (g.enabled = 1 AND r.enabled = 1) AS enabled
+      FROM item_summaries s JOIN items i ON i.id = s.item_id
+      LEFT JOIN summary_settings g ON g.id = 1
+      LEFT JOIN summary_rules r ON r.hostname = s.hostname
+      WHERE s.item_id = ? AND s.claim_id = ?`)
+      .bind(id, claim),
+  ]);
+  return row.results[0];
+}
+
+/** One SQLite write serializes competing reservations. Retrying keeps the original UTC day. */
+async function reserve(
+  db: D1Database,
+  id: string,
+  claim: string,
+  model: string,
+  now: number,
+) {
+  const day = Math.floor(now / DAY_MS) * DAY_MS;
+  const result = await db
+    .prepare(`UPDATE item_summaries SET reserved_at = coalesce(reserved_at, ?), model = ?
+    WHERE item_id = ? AND claim_id = ? AND claim_expires_at > ?
+      AND EXISTS (SELECT 1 FROM summary_settings g JOIN summary_rules r ON r.hostname = item_summaries.hostname
+        WHERE g.id = 1 AND g.enabled = 1 AND r.enabled = 1 AND g.model = ?
+          AND (item_summaries.reserved_at IS NOT NULL OR
+            (SELECT count(*) FROM item_summaries WHERE reserved_at >= ? AND reserved_at < ?) < g.daily_limit))`)
+    .bind(now, model, id, claim, now, model, day, day + DAY_MS)
+    .run();
+  return result.meta.changes === 1;
+}
+
+/** Only the active lease can publish or release a result, even after deletion and re-ingestion. */
+export async function processSummary(
+  db: D1Database,
+  id: string,
+  gateway: string,
+  run: Runner,
+  clock = Date.now,
+) {
+  const claim = crypto.randomUUID();
+  const job = await claimJob(db, id, claim, clock());
+  if (!job) {
+    return false;
+  }
+
+  // A retry clears the claim but deliberately keeps its reservation.
+  async function finish(
+    status: "completed" | "skipped" | "failed" | "pending",
+    diagnostic: string | null,
+    result?: NonNullable<ReturnType<typeof inferenceResult>>,
+  ) {
+    const now = clock();
+    const updated = await db
+      .prepare(`UPDATE item_summaries SET status = ?, diagnostic = ?, summary = ?,
+      prompt_tokens = ?, completion_tokens = ?, completed_at = ?, claim_id = NULL, claim_expires_at = NULL
+      WHERE item_id = ? AND claim_id = ? AND claim_expires_at > ?`)
+      .bind(
+        status,
+        diagnostic,
+        result?.text ?? null,
+        result?.usage?.prompt_tokens ?? null,
+        result?.usage?.completion_tokens ?? null,
+        status === "pending" ? null : now,
+        id,
+        claim,
+        now,
+      )
+      .run();
+    return updated.meta.changes === 1 && status === "pending";
+  }
+
+  if (!job.enabled) {
+    return finish("skipped", "Summaries or domain rule disabled");
+  }
+  if (job.requiresRetrieval) {
+    return finish("skipped", "Full article retrieval required");
+  }
+  const request = prepareInference(job);
+  if ("error" in request) {
+    return finish("failed", request.error);
+  }
+  if (!(await reserve(db, id, claim, job.model, clock()))) {
+    return finish("skipped", "Daily limit reached or summary settings changed");
+  }
+
+  let response: AiTextGenerationOutput;
+  try {
+    response = await run(job.model, request.input, {
+      id: gateway,
+      collectLog: false,
+      skipCache: true,
+      retries: { maxAttempts: 1 },
+      requestTimeoutMs: 60_000,
+    });
+  } catch (error) {
+    // Provider error messages can contain the prompt. Store only a fixed category.
+    const status =
+      error && typeof error === "object" && "status" in error
+        ? error.status
+        : null;
+    const permanent =
+      typeof status === "number" &&
+      status >= 400 &&
+      status < 500 &&
+      status !== 408 &&
+      status !== 429;
+    return finish(
+      permanent || job.attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+      "AI inference request failed",
+    );
+  }
+  const result = inferenceResult(response);
+  return result
+    ? finish("completed", null, result)
+    : finish("failed", "Invalid AI response");
+}
+
+/** Local development never calls a remote model, even with credentials present. */
+export async function consumeSummaries(
+  batch: Pick<MessageBatch<unknown>, "messages">,
+  env: Pick<Env, "DB" | "AI" | "AI_GATEWAY_ID" | "DEV_MODE">,
+) {
+  const run: Runner =
+    env.DEV_MODE === "true"
+      ? async () => ({ response: "Local fixture summary" })
+      : (model, input, gateway) => env.AI.run(model, input, { gateway });
+  for (const message of batch.messages) {
+    if (
+      typeof message.body !== "string" ||
+      !/^[a-f0-9]{64}$/.test(message.body)
+    ) {
+      message.ack();
+      continue;
+    }
+    try {
+      if (await processSummary(env.DB, message.body, env.AI_GATEWAY_ID, run)) {
+        message.retry({ delaySeconds: 60 });
+      } else {
+        message.ack();
+      }
+    } catch {
+      logger.warn("Summary storage unavailable", { itemId: message.body });
+      message.retry({ delaySeconds: 60 });
+    }
+  }
+}

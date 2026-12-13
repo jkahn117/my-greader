@@ -13,6 +13,14 @@ Cloudflare D1 stores subscriptions, articles, read/star state, tokens, and polli
 
 The Worker uses Hono for HTTP APIs. The management dashboard is a React SPA built with Vite, TanStack Router, shadcn components, and Tailwind CSS, served as Workers static assets under `/app`. It calls same-origin JSON endpoints under `/app/api/*`. Feed parsing uses Feedsmith with strict XML validation and a lenient linkedom fallback.
 
+## Summary bindings
+
+Before a fresh deployment or upgrade, apply the D1 migrations below and make sure the `my-greader-summaries` Queue exists in the Worker account. `cloudflare.config.ts` binds it as `SUMMARY_QUEUE` and registers this Worker as its consumer. Keep the producer and consumer names in sync.
+
+Summaries default to off. Before enabling them, configure a gateway matching `AI_GATEWAY_ID` and confirm Workers AI access and billing. The `AI` binding routes requests through AI Gateway without a separate gateway token. The supported models are `@cf/meta/llama-3.1-8b-instruct-fp8` and `@cf/meta/llama-3.2-3b-instruct`. Third-party models need separate gateway billing or provider credentials and a verified adapter before use. The daily Item limit does not cap spend. Set monetary controls in AI Gateway and authorize a live smoke test separately.
+
+Local development uses a fixed response instead of Workers AI. Remote bindings are off in Vite and Vitest. Follow the [local summary demo](docs/operator/summary-demo.md) to check delivery and quota without a provider account.
+
 ## Fresh deployment
 
 You’ll need a Cloudflare account, a domain managed in Cloudflare DNS, and Node.js with pnpm. The steps below create or update Cloudflare resources. Use [Local development](#local-development) if you only want to run the app locally.

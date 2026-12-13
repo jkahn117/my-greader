@@ -20,11 +20,19 @@ The main runtime components are:
 - `subscriptions` records each User's relationship to a Feed, including custom title and Folder.
 - `items` stores shared Item content. `item_state` stores each User's read and starred state.
 - `summary_settings` defaults to off. During ingestion, the same D1 batch records a pending `item_summaries` row only for Items first inserted by that attempt whose normalized article hostname matches an enabled `summary_rules` row. The Feed hostname plays no part. Deleting an Item cascades to its summary.
-- Both GReader content queries check the current switches and return escaped, labeled text and the original link only for a valid completion. All other cases use `items.content`. Nothing schedules inference yet. The [local summary demo](operator/summary-demo.md) supplies a fixed completion.
+- Both GReader content queries check the current switches and return escaped, labeled text and the original link only for a valid completion. All other cases use `items.content`. The [local summary demo](operator/summary-demo.md) uses the same queue consumer with a fixed response.
 - `api_tokens` stores hashes and lifecycle metadata, never raw API Tokens.
 - `cycle_runs` and `feed_poll_attempts` record polling progress and outcomes for the dashboard and troubleshooting.
 
 The schema is defined in `src/db/schema.ts`; ordered migrations are in `drizzle/`. Migrations preserve existing Item IDs, Subscriptions, Item State, and API Token data. Legacy Feed history that cannot be determined precisely remains unknown rather than being inferred from timestamps.
+
+## Summary processing
+
+After recording a Cycle Run, even one with no due Feeds, the Workflow sends up to 100 pending or expired Item IDs to `SUMMARY_QUEUE`. A send failure leaves the rows for a later cycle. The consumer never updates Feed health. It claims each row for five minutes with a random ID. Only that ID can reserve capacity or write the result before expiry. Duplicate deliveries for active, finished or deleted Items do nothing.
+
+For complete Feed bodies, Linkedom removes hidden and non-article elements before Readability extracts plain text. The model receives up to 4000 UTF-8 bytes of trusted instructions and 24,000 bytes of untrusted article text in separate messages, without tools. Visible instructions in an article can still affect accuracy. The Worker asks for at most 1024 output tokens and rejects blank or malformed responses and text over 8192 UTF-16 code units. Excerpts and truncated Items stay original and record a skip until article retrieval is supported.
+
+One guarded D1 write reserves capacity before inference. The default limit is 25 distinct Items per UTC day. Failed calls count. Retries reuse the original reservation, even across midnight. Disabled and excess work is skipped, not deferred. The consumer allows three attempts. A crash after inference but before saving can cause another model call. Gateway request logging and caching are disabled for these calls.
 
 ## Request and polling flow
 

@@ -1,0 +1,17 @@
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Summary demo</title>
+    <link>https://example.test/</link>
+    <description>Two full-body Items</description>
+    <item>
+      <title>One</title>
+      <link>https://blog.example.test/one</link>
+      <content:encoded><![CDATA[<article><h2>One</h2><p>The first full article.</p></article>]]></content:encoded>
+    </item>
+    <item>
+      <title>Two</title>
+      <link>https://blog.example.test/two</link>
+      <content:encoded><![CDATA[<article><h2>Two</h2><p>The second full article.</p></article>]]></content:encoded>
+    </item>
+  </channel>
+</rss>

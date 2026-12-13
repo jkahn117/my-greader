@@ -13,11 +13,8 @@ export function articleUrl(value: string | null): URL | null {
     : null;
 }
 
-/** Treat stored model output as plain text, even for completed summaries. */
-export function renderSummary(
-  value: unknown,
-  link: string | null,
-): string | null {
+/** Enforce the same output bound at completion and on older stored results. */
+export function summaryText(value: unknown): string | null {
   if (
     typeof value !== "string" ||
     value.length > 8192 ||
@@ -26,11 +23,20 @@ export function renderSummary(
   ) {
     return null;
   }
+  return value.trim();
+}
+
+/** Treat stored model output as plain text, even for completed summaries. */
+export function renderSummary(
+  value: unknown,
+  link: string | null,
+): string | null {
+  const text = summaryText(value);
   const url = articleUrl(link);
-  if (!url) {
+  if (!url || !text) {
     return null;
   }
   return html`<p><strong>AI summary</strong></p>
-    <p>${value.trim()}</p>
+    <p>${text}</p>
     <p><a href="${url.href}">Read original article</a></p>`.toString();
 }

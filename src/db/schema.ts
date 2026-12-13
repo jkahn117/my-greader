@@ -191,6 +191,10 @@ export const itemSummaries = sqliteTable("item_summaries", {
   attempts: integer("attempts").notNull().default(0),
   diagnostic: text("diagnostic"),
   reservedAt: integer("reserved_at"),
+  claimId: text("claim_id"),
+  claimExpiresAt: integer("claim_expires_at"),
+  promptTokens: integer("prompt_tokens"),
+  completionTokens: integer("completion_tokens"),
   createdAt: integer("created_at").notNull(),
   completedAt: integer("completed_at"),
 });

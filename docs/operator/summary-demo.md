@@ -1,6 +1,6 @@
 # Try AI summaries locally
 
-Run this in a disposable checkout with dependencies installed and no existing `.cloudflare/state`. The fixture creates a local User and API Token. Never load it into a shared database. No Feed, article, or AI requests are needed.
+Run this in a disposable checkout with dependencies installed and no existing `.cloudflare/state`. The demos create local data, including a test API Token for the Reader demo. Never load the fixtures into a shared database. All requests stay on loopback.
 
 To test ingestion and both Reader endpoints together in an isolated Worker, run:
 
@@ -8,7 +8,47 @@ To test ingestion and both Reader endpoints together in an isolated Worker, run:
 pnpm test:development test/realistic-feed-polling.test.ts -t 'switches both'
 ```
 
-For a manual demo, start just after ingestion. Apply the migrations to local D1 and seed one pending Item and one unmatched Item. Use Bash and SQLite 3 from the project root.
+## Poll two full articles with a one-Item limit
+
+Use a fresh local store for this demo. Start a loopback-only fixture server in one terminal:
+
+```bash
+python3 -m http.server 5189 --bind 127.0.0.1 --directory test/fixtures/feeds
+```
+
+In a second terminal, prepare local D1 and start the Worker. Use the sample development variables, not production secrets.
+
+```bash
+cp -n .dev.vars.sample .dev.vars
+pnpm exec cf d1 migrations apply 63efba50-bf5f-497c-8f1e-e0c4c341546d --local --dir drizzle
+db=$(find .cloudflare/state/v3/d1 -name '*.sqlite' ! -name metadata.sqlite)
+sqlite3 -bail "$db" <<'SQL'
+UPDATE summary_settings SET enabled=1, daily_limit=1;
+INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('blog.example.test',1,0,0);
+INSERT INTO users (id,email,created_at) VALUES ('demo','demo@example.test',0);
+INSERT INTO feeds (id,feed_url,title) VALUES ('demo','http://127.0.0.1:5189/summary-full.xml','Demo');
+INSERT INTO subscriptions (id,user_id,feed_id) VALUES ('demo','demo','demo');
+SQL
+pnpm dev
+```
+
+Trigger polling in a third terminal. Once the queue drains, run the query. Adjust the port if Vite picked another one.
+
+```bash
+curl -fsS -X POST http://localhost:5173/app/api/feeds/sync -d '{"force":true}'
+db=$(find .cloudflare/state/v3/d1 -name '*.sqlite' ! -name metadata.sqlite)
+sqlite3 "$db" 'SELECT status,summary,attempts,reserved_at,diagnostic FROM item_summaries;'
+```
+
+Expect one `completed` row with `Local fixture summary` and one `skipped` row without a reservation. Both Items retain their Feed bodies. Repeat the poll to verify it creates no extra rows. To replay a message directly and verify the reservation count under concurrent delivery, run:
+
+```bash
+pnpm test:development test/summary-jobs.test.ts
+```
+
+## Switch both Reader endpoints manually
+
+Use a separate fresh store. For a manual demo, start just after ingestion. Apply the migrations to local D1 and seed one pending Item and one unmatched Item. Use Bash and SQLite 3 from the project root.
 
 ```bash
 pnpm exec cf d1 migrations apply 63efba50-bf5f-497c-8f1e-e0c4c341546d --local --dir drizzle

@@ -1,6 +1,8 @@
 import { bindings, exports, triggers, type CloudflareConfig } from "cf/config";
 import * as entrypoint from "./src/index.tsx" with { type: "cf-worker" };
 
+const summaryQueue = "my-greader-summaries";
+
 export default {
   worker: {
     name: "my-greader",
@@ -30,10 +32,19 @@ export default {
       ],
     },
     triggers: [
+      triggers.queue({
+        name: summaryQueue,
+        maxBatchSize: 1,
+        maxRetries: 3,
+        retryDelay: 60,
+      }),
       triggers.scheduled({ schedule: "*/30 * * * *" }),
       triggers.scheduled({ schedule: "0 3 * * 1" }),
     ],
     env: {
+      SUMMARY_QUEUE: bindings.queue<string>({ name: summaryQueue }),
+      AI: bindings.ai(),
+      AI_GATEWAY_ID: bindings.text("my-greader"),
       DB: bindings.d1({
         name: "rss-reader",
         id: "63efba50-bf5f-497c-8f1e-e0c4c341546d",
