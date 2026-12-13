@@ -28,7 +28,9 @@ export interface FallbackFeedItem {
   title: string | null;
   link: string | null;
   content: string | null;
-  contentEncoded: string | null;
+  // HTML recovery can close truncated fields and flatten hidden nodes into
+  // Reader text. Never use that text as a complete body for inference.
+  fullBody: null;
   summary: string | null;
   contentSnippet: string | null;
   creator: string | null;
@@ -155,7 +157,7 @@ function parseRssItems(root: FeedElement): Array<FallbackFeedItem> {
       title: text(el, "title"),
       link: text(el, "link"),
       content,
-      contentEncoded,
+      fullBody: null,
       summary: description,
       contentSnippet: description ? stripHtml(description) : null,
       creator: textByName(el, "dc:creator") ?? text(el, "author"),
@@ -184,7 +186,7 @@ function parseAtomEntries(root: FeedElement): Array<FallbackFeedItem> {
       link:
         attr(el, 'link[rel="alternate"]', "href") ?? attr(el, "link", "href"),
       content,
-      contentEncoded: content,
+      fullBody: null,
       summary,
       contentSnippet: summary
         ? stripHtml(summary)

@@ -445,6 +445,38 @@ export function FeedDetailPage({ data }: { data: FeedDetailResponse }) {
         <ErrorBreakdown state={attempts} />
       </section>
 
+      <Card>
+        <CardContent className="space-y-3 text-sm">
+          <h2 className="font-semibold">AI summaries</h2>
+          {data.summaryRules.length ? (
+            <>
+              <p>Domain rules matching the 50 most recent Items:</p>
+              <ul className="space-y-2">
+                {data.summaryRules.map((rule) => (
+                  <li key={rule.hostname} className="flex items-center gap-3">
+                    <Link
+                      className="break-all text-primary underline"
+                      to="/summaries"
+                      hash={rule.hostname}
+                    >
+                      {rule.hostname}
+                    </Link>
+                    <Badge variant={rule.enabled ? "default" : "secondary"}>
+                      {rule.enabled ? "Enabled" : "Disabled"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p>No domain rules match recent Items.</p>
+          )}
+          <Link className="text-primary underline" to="/summaries">
+            Manage rules
+          </Link>
+        </CardContent>
+      </Card>
+
       <Results state={attempts} openIds={openIds} onOpenChange={setOpen} />
     </div>
   );

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import react from "@vitejs/plugin-react";
@@ -20,6 +21,9 @@ export default defineConfig(({ command, mode }) => ({
             env: {
               ...config.worker.env,
               DEV_MODE: bindings.text("true"),
+              SUMMARY_DEMO_PAGE: bindings.text(
+                readFileSync("test/fixtures/summary-article.html", "utf8"),
+              ),
               CF_API_TOKEN: bindings.secret(),
             },
           },

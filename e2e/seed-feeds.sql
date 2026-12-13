@@ -4,6 +4,8 @@
 DELETE FROM subscriptions;
 DELETE FROM item_state;
 DELETE FROM items;
+DELETE FROM summary_rules;
+UPDATE summary_settings SET enabled=0 WHERE id=1;
 DELETE FROM feed_poll_attempts;
 DELETE FROM cycle_runs;
 DELETE FROM feeds;

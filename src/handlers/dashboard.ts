@@ -1,3 +1,4 @@
+import { coverage, summaryHandler } from "./summary-settings";
 import { exports } from "cloudflare:workers";
 import { Hono } from "hono";
 import {
@@ -57,6 +58,7 @@ import { READING_WINDOWS } from "../shared/dashboard-api";
 import type { Variables } from "../types/context";
 
 const handler = new Hono<{ Bindings: Env; Variables: Variables }>();
+handler.route("/app/api/summaries", summaryHandler);
 
 const READING_WINDOW_PARAMS = ["7", "14", "30"] as const;
 
@@ -335,6 +337,7 @@ handler.get("/app/api/feeds/:feedId", async (c) => {
 
   const response: FeedDetailResponse = {
     ...row,
+    summaryRules: await coverage(c.env.DB, feedId),
     backloadComplete: subscription.initialBackloadCompletedAt !== null,
   };
 
@@ -432,6 +435,7 @@ for (const action of ["deactivate", "reactivate"] as const) {
 
     const response: FeedDetailResponse = {
       ...toFeedListItem(updated, latest.get(feedId)),
+      summaryRules: await coverage(c.env.DB, feedId),
       backloadComplete: updated.initialBackloadCompletedAt !== null,
     };
 

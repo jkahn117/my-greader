@@ -26,6 +26,8 @@ import { getDb } from "../lib/db";
 import { deriveItemId } from "../lib/crypto";
 import { extractReadableContent } from "../lib/readability";
 import { parseFeedLenient } from "../lib/feed-parser-fallback";
+import { completeFeedBody } from "./article-completeness";
+import { articleUrl } from "./summaries";
 import { readFeedResponse } from "./response-body";
 import {
   cycleRuns,
@@ -90,8 +92,16 @@ type ItemCommitRow = {
   author: string | null;
   publishedAt: number;
   fetchedAt: number;
-  firstIngestionAttemptId: string;
+  hostname: string | null;
+  requiresRetrieval: boolean;
+  alternateFeedBody: string | null;
 };
+
+type Candidate = Pick<
+  ItemCommitRow,
+  "id" | "url" | "hostname" | "requiresRetrieval" | "alternateFeedBody"
+>;
+type ItemChunk = { itemJson: string; candidates: Array<Candidate> };
 
 export type FeedToCheck = {
   id: string;
@@ -1164,18 +1174,17 @@ export function createFeedPoller(
     const htmlUrl = resolveUrl(parsed.link, documentBaseUrl);
     const etag = response.headers.get("ETag");
     const lastModified = response.headers.get("Last-Modified");
-    let itemJsonChunks: Array<string>;
+    let itemChunks: Array<ItemChunk>;
 
     try {
       checkMetadataField("Feed title", title);
       checkMetadataField("Feed home page URL", htmlUrl);
       checkMetadataField("Feed ETag", etag);
       checkMetadataField("Feed Last-Modified", lastModified);
-      itemJsonChunks = await prepareItemChunks(
+      itemChunks = await prepareItemChunks(
         parsed.items,
         feed,
         documentBaseUrl,
-        attempt.attemptId,
         time,
       );
     } catch (error) {
@@ -1209,7 +1218,7 @@ export function createFeedPoller(
     );
 
     const completedAt = now();
-    const commitStatements = itemJsonChunks.map((itemJson) =>
+    const commitStatements = itemChunks.map(({ itemJson }) =>
       dbBinding
         .prepare(
           `INSERT INTO items
@@ -1246,6 +1255,32 @@ export function createFeedPoller(
           completedAt,
         ),
     );
+
+    // Match only the winning URL for each newly inserted ID. A duplicate
+    // GUID can point at another domain, including within a single response.
+    for (const { candidates } of itemChunks) {
+      if (!candidates.length) {
+        continue;
+      }
+      commitStatements.push(
+        dbBinding
+          .prepare(
+            `INSERT INTO item_summaries (item_id, hostname, requires_retrieval, alternate_feed_body, created_at)
+            SELECT i.id, r.hostname, json_extract(j.value, '$.requiresRetrieval'),
+                   json_extract(j.value, '$.alternateFeedBody'), i.fetched_at
+              FROM summary_settings g
+              CROSS JOIN json_each(?) j
+              JOIN summary_rules r ON r.hostname = json_extract(j.value, '$.hostname')
+              JOIN items i ON i.id = json_extract(j.value, '$.id')
+                          AND i.url = json_extract(j.value, '$.url')
+              JOIN feed_poll_attempts a ON a.id = i.first_ingestion_attempt_id
+             WHERE g.id = 1 AND g.enabled = 1 AND r.enabled = 1
+               AND a.id = ? AND a.outcome IS NULL
+            ON CONFLICT(item_id) DO NOTHING`,
+          )
+          .bind(JSON.stringify(candidates), attempt.attemptId),
+      );
+    }
 
     commitStatements.push(
       dbBinding
@@ -1573,9 +1608,8 @@ async function prepareItemChunks(
   items: Array<ParsedFeedItem>,
   feed: FeedToCheck,
   documentBaseUrl: string,
-  attemptId: string,
   time: number,
-): Promise<Array<string>> {
+): Promise<Array<ItemChunk>> {
   // A completed initial backload gates later inserts to a moving 24-hour
   // window, even when the first successful parse contained no Items.
   const backloadAnchor =
@@ -1612,7 +1646,7 @@ async function prepareItemChunks(
 
       const raw = [
         item.content,
-        item.contentEncoded,
+        item.fullBody,
         item.summary,
         item.contentSnippet,
       ]
@@ -1621,16 +1655,28 @@ async function prepareItemChunks(
       const cleaned =
         raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
 
+      const content = trimContent(cleaned, MAX_CONTENT_BYTES);
+      const full = completeFeedBody(item.fullBody);
+      // Reader can choose a different field or strip visibility attributes.
+      // Keep the original markup for inference only when it differs and fits.
+      const alternateFeedBody =
+        full &&
+        full !== content &&
+        new TextEncoder().encode(full).length <= MAX_CONTENT_BYTES
+          ? full
+          : null;
       return {
         id: await deriveItemId(guid),
         feedId: feed.id,
         title,
         url: itemUrl,
-        content: trimContent(cleaned, MAX_CONTENT_BYTES),
+        content,
+        hostname: articleUrl(itemUrl)?.hostname.replace(/\.$/, "") ?? null,
+        alternateFeedBody,
+        requiresRetrieval: !alternateFeedBody && (!full || full !== content),
         author,
         publishedAt,
         fetchedAt: time,
-        firstIngestionAttemptId: attemptId,
       };
     }),
   );
@@ -1639,14 +1685,16 @@ async function prepareItemChunks(
 }
 
 /** Packs Item rows below the bound-value budget for one atomic D1 batch. */
-function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
+function chunkItemRows(rows: Array<ItemCommitRow>): Array<ItemChunk> {
   const encoder = new TextEncoder();
-  const chunks: Array<string> = [];
+  const chunks: Array<ItemChunk> = [];
+  let candidates: Array<Candidate> = [];
   let current: Array<string> = [];
   let currentBytes = 2;
 
   for (const row of rows) {
-    const serialized = JSON.stringify(row);
+    const { alternateFeedBody, ...stored } = row;
+    const serialized = JSON.stringify(stored);
     const rowBytes = encoder.encode(serialized).length;
 
     // A row must fit on its own, including the brackets around the array.
@@ -1656,23 +1704,40 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<string> {
       );
     }
 
+    const { id, url, hostname, requiresRetrieval } = row;
+    const candidate = {
+      id,
+      url,
+      hostname,
+      requiresRetrieval,
+      alternateFeedBody,
+    };
+    // Both parameters use the same chunk boundaries. Only the alternate
+    // body can make a candidate larger than its corresponding Item.
+    const budget = alternateFeedBody
+      ? Math.max(rowBytes, encoder.encode(JSON.stringify(candidate)).length)
+      : rowBytes;
     const separatorBytes = current.length === 0 ? 0 : 1;
 
     if (
       current.length > 0 &&
-      currentBytes + separatorBytes + rowBytes > MAX_D1_JSON_PARAMETER_BYTES
+      currentBytes + separatorBytes + budget > MAX_D1_JSON_PARAMETER_BYTES
     ) {
-      chunks.push(`[${current.join(",")}]`);
+      chunks.push({ itemJson: `[${current.join(",")}]`, candidates });
+      candidates = [];
       current = [];
       currentBytes = 2;
     }
 
+    if (hostname) {
+      candidates.push(candidate);
+    }
     current.push(serialized);
-    currentBytes += (current.length === 1 ? 0 : 1) + rowBytes;
+    currentBytes += (current.length === 1 ? 0 : 1) + budget;
   }
 
   if (current.length > 0) {
-    chunks.push(`[${current.join(",")}]`);
+    chunks.push({ itemJson: `[${current.join(",")}]`, candidates });
   }
 
   return chunks;

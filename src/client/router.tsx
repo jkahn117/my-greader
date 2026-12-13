@@ -14,6 +14,8 @@ import type {
   TokensResponse,
 } from "../shared/dashboard-api";
 import { apiGet, ApiError } from "./lib/api";
+import type { SummaryConfiguration } from "../shared/summary-settings";
+import { SummariesPage } from "./routes/summaries";
 import { Shell } from "./components/shell";
 import {
   OverviewError,
@@ -122,6 +124,19 @@ const readingRoute = createRoute({
   },
 });
 
+const summariesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/summaries",
+  loader: () => apiGet<SummaryConfiguration>("/app/api/summaries"),
+  pendingComponent: () => <p>Loading summary settings…</p>,
+  errorComponent: () => (
+    <p role="alert">Could not load summary settings. Reload to try again.</p>
+  ),
+  component: function Summaries() {
+    return <SummariesPage data={summariesRoute.useLoaderData()} />;
+  },
+});
+
 const accessRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/access",
@@ -145,6 +160,7 @@ const routeTree = rootRoute.addChildren([
   feedsRoute,
   feedDetailRoute,
   readingRoute,
+  summariesRoute,
   accessRoute,
 ]);
 

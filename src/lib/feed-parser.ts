@@ -7,7 +7,8 @@ export interface ParsedFeedItem {
   title: string | null;
   link: string | null;
   content: string | null;
-  contentEncoded: string | null;
+  // Only RSS content:encoded or inline Atom content is evidence of a full body.
+  fullBody: string | null;
   summary: string | null;
   contentSnippet: string | null;
   creator: string | null;
@@ -49,7 +50,7 @@ function normalizeRss(feed: RssFeed.Feed<string>): ParsedFeed {
       title: item.title ?? null,
       link: item.link ?? null,
       content: item.description ?? null,
-      contentEncoded: item.content?.encoded ?? null,
+      fullBody: item.content?.encoded ?? null,
       summary: item.description ?? null,
       contentSnippet: null,
       creator: item.dc?.creators?.[0] ?? personName(item.authors?.[0]),
@@ -81,7 +82,7 @@ function normalizeAtom(feed: AtomFeed.Feed<string>): ParsedFeed {
           entry.links?.[0]?.href ??
           null,
         content: entry.content?.value ?? null,
-        contentEncoded: entry.content?.value ?? null,
+        fullBody: entry.content?.src ? null : (entry.content?.value ?? null),
         summary: entry.summary?.value ?? null,
         contentSnippet: null,
         creator: author,
@@ -104,7 +105,7 @@ function normalizeRdf(feed: RdfFeed.Feed<string>): ParsedFeed {
       title: item.title ?? null,
       link: item.link ?? null,
       content: item.description ?? null,
-      contentEncoded: item.content?.encoded ?? null,
+      fullBody: item.content?.encoded ?? null,
       summary: item.description ?? null,
       contentSnippet: null,
       creator: item.dc?.creators?.[0] ?? null,

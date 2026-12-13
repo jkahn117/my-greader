@@ -1,0 +1,17 @@
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Two domains</title>
+    <link>https://example.test/</link>
+    <description>Local examples for summary rules</description>
+    <item>
+      <title>Cache invalidation</title>
+      <link>https://blog.cloudflare.com/demo-cache</link>
+      <content:encoded><![CDATA[<p>A shop can now invalidate a product page by tag instead of clearing the entire cache. Other products stay cached.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Writing a journal</title>
+      <link>https://flaviocopes.com/demo-journal</link>
+      <description>I kept forgetting what I had tried.</description>
+    </item>
+  </channel>
+</rss>

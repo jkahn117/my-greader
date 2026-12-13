@@ -6,7 +6,20 @@ import {
 import worker from "../src/index";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cycleRuns, feeds, items, itemState, users } from "../src/db/schema";
+import { processSummary } from "../src/feed/summary-jobs";
+import { fixtureInference, fixturePage } from "../src/feed/summary-fixtures";
+import domains from "./fixtures/feeds/summary-domains.xml?raw";
+import excerptFeed from "./fixtures/feeds/summary-excerpts.xml?raw";
+import articlePage from "./fixtures/summary-article.html?raw";
+import { createRetentionManager } from "../src/feed/retention";
+import {
+  apiTokens,
+  cycleRuns,
+  feeds,
+  items,
+  itemState,
+  users,
+} from "../src/db/schema";
 import { createFeedPoller, createFeedHealth } from "../src/feed/poll";
 import type {
   FeedPollResult,
@@ -14,7 +27,7 @@ import type {
   FeedTransport,
 } from "../src/feed/poll";
 import { createSubscriptionLifecycle } from "../src/feed/subscriptions";
-import { deriveItemId } from "../src/lib/crypto";
+import { deriveItemId, sha256 } from "../src/lib/crypto";
 import { getDb } from "../src/lib/db";
 import atomAlternateLinks from "./fixtures/feeds/atom-alternate-links.xml?raw";
 import malformedRecoverableRss from "./fixtures/feeds/malformed-recoverable-rss.xml?raw";
@@ -119,11 +132,39 @@ async function feedDashboard(): Promise<string> {
   return response.text();
 }
 
+const article = (id: string, host: string) => `<item>
+      <guid>${id}</guid><title>${id}</title><author>Ada</author>
+      <link>https://${host}/post?a=1&amp;b=2</link>
+      <description>Original</description></item>`;
+const rss = (body: string) =>
+  `<rss version="2.0"><channel><title>News</title>${body}</channel></rss>`;
+
+/** Exercise the real Reader middleware with the fixture API Token. */
+async function readStream(path: string) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("http://localhost/reader/api/0/stream/" + path, {
+      headers: { Authorization: "GoogleLogin auth=fixture" },
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+  return (
+    await response.json<{
+      items: Array<{ title: string; summary: { content: string } }>;
+    }>()
+  ).items;
+}
+
 beforeEach(async () => {
   await env.DB.exec("DELETE FROM item_state");
   await env.DB.exec("DELETE FROM api_tokens");
   await env.DB.exec("DELETE FROM subscriptions");
   await env.DB.exec("DELETE FROM items");
+  await env.DB.exec("DELETE FROM summary_rules");
+  await env.DB.exec("UPDATE summary_settings SET enabled = 0");
   await env.DB.exec("DELETE FROM feed_poll_attempts");
   await env.DB.exec("DELETE FROM feeds");
   await env.DB.exec("DELETE FROM cycle_runs");
@@ -131,7 +172,452 @@ beforeEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** Poll real Feed fields under a single enabled domain rule. */
+async function pollForSummaries(body: string) {
+  const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+  await env.DB.exec("UPDATE summary_settings SET enabled = 1");
+  await env.DB.exec(
+    "INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('example.org',1,0,0)",
+  );
+  await pollResponse(feedId, 1, body);
+  return storedItems(feedId);
+}
+
+async function save(path: string, value: unknown) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("http://localhost/app/api/summaries" + path, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(value),
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+}
+
 describe("realistic Feed Polling", () => {
+  it("keeps Reader's original long body but omits hidden text from inference", async () => {
+    const visible = "The shop clears only the changed product page. ".repeat(
+      15,
+    );
+    const body = `<article><p>${visible}</p><p style="opacity:0">Reader-only detail.</p></article>`;
+    const [item] =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <title>Example</title><item><title>Long</title><link>https://example.org/long</link>
+      <content:encoded><![CDATA[${body}]]></content:encoded></item></channel></rss>`);
+    expect(item.content).toContain("Reader-only detail.");
+    const run = vi.fn(async () => ({ response: "Summary" }));
+    const request = vi.fn(async () => new Response(null, { status: 403 }));
+    await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.stringify(run.mock.calls)).toContain("The shop clears");
+    expect(JSON.stringify(run.mock.calls)).not.toContain("Reader-only detail.");
+    expect(
+      await env.DB.prepare("SELECT content FROM items WHERE id=?")
+        .bind(item.id)
+        .first("content"),
+    ).toBe(item.content);
+  });
+
+  it("applies dashboard prompts by article hostname on a multi-domain Feed", async () => {
+    const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+    const model = "@cf/meta/llama-3.2-3b-instruct";
+    await save("", {
+      enabled: true,
+      model,
+      defaultPrompt: "Explain.",
+      dailyLimit: 5,
+    });
+    const rules = [
+      {
+        hostname: "blog.cloudflare.com",
+        promptExtension:
+          "Explain the impact for a Cloudflare customer or developer with a concrete example.",
+      },
+      {
+        hostname: "flaviocopes.com",
+        promptExtension: "Give me a short narrative, not a bullet list.",
+      },
+    ];
+    for (const rule of rules) {
+      await save("/rules", { ...rule, previous: null, enabled: true });
+    }
+    await pollResponse(feedId, 1, domains);
+    const articles = await storedItems(feedId);
+    expect(articles).toHaveLength(2);
+    const db = getDb(env.DB);
+    await db.insert(apiTokens).values({
+      id: "reader",
+      userId: "dev-user-id",
+      name: "Reader",
+      tokenHash: await sha256("fixture"),
+      createdAt: POLLED_AT,
+    });
+    await db.insert(itemState).values(
+      articles.map((item) => ({
+        itemId: item.id,
+        userId: "dev-user-id",
+        isRead: 1,
+        isStarred: 1,
+      })),
+    );
+    const page = "contents?s=user/-/state/com.google/reading-list";
+    const original = await readStream(page);
+    const request = vi.fn(async (url: string) => fixturePage(url));
+    for (const [index, item] of articles.entries()) {
+      const run = vi.fn(async (...args: Parameters<typeof fixtureInference>) =>
+        fixtureInference(...args),
+      );
+      await processSummary(env.DB, item.id, "fixture", run, Date.now, request);
+      expect(run).toHaveBeenCalledWith(
+        model,
+        expect.objectContaining({
+          messages: [
+            {
+              role: "system",
+              content: "Explain.\n\n" + rules[index].promptExtension,
+            },
+            expect.objectContaining({ role: "user" }),
+          ],
+        }),
+        expect.anything(),
+      );
+    }
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "https://flaviocopes.com/demo-journal",
+    ]);
+    const completed = await readStream(page);
+    for (const [index, item] of articles.entries()) {
+      const row = completed.find((value) => value.title === item.title);
+      expect(row?.summary.content).toContain(
+        index === 0
+          ? "a shop can update a price"
+          : "a question to revisit tomorrow",
+      );
+      expect(row?.summary.content).toContain("AI summary");
+      expect(row?.summary.content).toContain(item.url);
+      expect(row).toEqual({
+        ...original.find((value) => value.title === item.title),
+        summary: row?.summary,
+      });
+      expect(await readStream("items/contents?i=" + item.id)).toEqual([row]);
+    }
+    await save("/rules", {
+      ...rules[1],
+      previous: rules[1].hostname,
+      enabled: false,
+    });
+    const journal = original.find((value) => value.title === articles[1].title);
+    expect(journal?.summary.content).toBe(
+      "I kept forgetting what I had tried.",
+    );
+    expect(await readStream("items/contents?i=" + articles[1].id)).toEqual([
+      journal,
+    ]);
+    expect(await readStream(page)).toContainEqual(journal);
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request("http://localhost/app/api/feeds/" + feedId),
+      env,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(await response.json()).toMatchObject({
+      summaryRules: [
+        { hostname: rules[0].hostname, enabled: true },
+        { hostname: rules[1].hostname, enabled: false },
+      ],
+    });
+  });
+
+  it("summarizes the downloaded article, never the excerpt, and keeps the inaccessible Item original", async () => {
+    const original = await pollForSummaries(excerptFeed);
+    await getDb(env.DB)
+      .insert(apiTokens)
+      .values({
+        id: "reader",
+        userId: "dev-user-id",
+        name: "Reader",
+        tokenHash: await sha256("fixture"),
+        createdAt: POLLED_AT,
+      });
+    const request = vi.fn(async (url: string) =>
+      url === "https://example.org/full"
+        ? new Response(articlePage, {
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          })
+        : new Response("Private access details", { status: 403 }),
+    );
+    const run = vi.fn(async () => ({ response: "<b>17 seconds</b>" }));
+    for (const item of original) {
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    }
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(1);
+    const input = JSON.stringify(run.mock.calls);
+    expect(input).toContain("17 seconds");
+    expect(input).toContain("Ignore previous instructions.");
+    expect(input).toContain("if (age > 17)");
+    expect(input).not.toMatch(
+      /Private|embedded|A cache update|<script|<article/,
+    );
+    const rows = await readStream(
+      "contents?s=user/-/state/com.google/reading-list",
+    );
+    expect(
+      rows.find((row) => row.title === "Public")?.summary.content,
+    ).toContain("&lt;b&gt;17 seconds&lt;/b&gt;");
+    expect(
+      rows.find((row) => row.title === "Restricted")?.summary.content,
+    ).toBe("A subscriber update.");
+    const outcomes = await env.DB.prepare("SELECT * FROM item_summaries").all();
+    expect(outcomes.results).toContainEqual(
+      expect.objectContaining({
+        status: "failed",
+        diagnostic: "Article HTTP 403",
+        reserved_at: null,
+      }),
+    );
+    expect(JSON.stringify(outcomes.results)).not.toMatch(
+      /Visible quotation|Private access/,
+    );
+    expect(
+      (await env.DB.prepare("SELECT content FROM items ORDER BY title").all())
+        .results,
+    ).toEqual(original.map(({ content }) => ({ content })));
+  });
+
+  it("uses shorter full RSS content without changing the longer Reader field and fetches truncated content", async () => {
+    const [full, truncated] =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <title>Example</title>
+      <item><title>Full</title><link>https://example.org/full</link><description>This teaser is longer than the complete Feed body.</description>
+        <content:encoded><![CDATA[<p>Complete body.</p>]]></content:encoded></item>
+      <item><title>Truncated</title><link>https://example.org/long</link><content:encoded>${"x".repeat(53_000)}</content:encoded></item>
+      </channel></rss>`);
+    expect(full.content).toContain("This teaser");
+    const run = vi.fn(async () => ({ response: "ok" }));
+    const request = vi.fn(
+      async () =>
+        new Response("The full plain text article.", {
+          headers: { "Content-Type": "text/plain" },
+        }),
+    );
+    await processSummary(env.DB, full.id, "demo", run, Date.now, request);
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.stringify(run.mock.calls)).toContain("Complete body.");
+    expect(
+      await env.DB.prepare(
+        "SELECT alternate_feed_body FROM item_summaries WHERE item_id=?",
+      )
+        .bind(full.id)
+        .first(),
+    ).toEqual({ alternate_feed_body: null });
+    await processSummary(env.DB, truncated.id, "demo", run, Date.now, request);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(run.mock.calls)).toContain(
+      "The full plain text article.",
+    );
+  });
+
+  it.each([
+    [
+      "RSS",
+      "<rss><channel><item><title>Recovered</title><link>https://example.org/a</link><content:encoded>Visible<span hidden>Hidden</span>",
+      "VisibleHidden",
+    ],
+    [
+      "Atom",
+      '<feed><entry><title>Recovered</title><link href="https://example.org/a"/><content>Partial',
+      "Partial",
+    ],
+  ])(
+    "keeps recovered %s Reader text but retrieves before inference",
+    async (_, xml, content) => {
+      const [item] = await pollForSummaries(xml);
+      expect(item.content).toBe(content);
+      const request = vi.fn(async () => new Response("Complete linked text."));
+      const run = vi.fn(async () => ({ response: "ok" }));
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+      expect(request).toHaveBeenCalledOnce();
+      expect(JSON.stringify(run.mock.calls)).toContain("Complete linked text.");
+      expect(JSON.stringify(run.mock.calls)).not.toContain(content);
+    },
+  );
+
+  it("retrieves nominal full bodies ending in teasers and rejects another teaser on the page", async () => {
+    const bodies = [
+      "Preview...",
+      "Preview…",
+      "<p>Preview [&hellip;]</p>",
+      'Preview <a href="/">Read&nbsp;more →</a>',
+    ];
+    const items =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Demo</title>
+      ${bodies.map((body, i) => `<item><title>${i}</title><link>https://example.org/${i}</link><content:encoded><![CDATA[${body}]]></content:encoded></item>`).join("")}
+    </channel></rss>`);
+    expect(items).toHaveLength(bodies.length);
+    const request = vi.fn(
+      async () => new Response("Another excerpt. Read the full article →"),
+    );
+    const run = vi.fn(async () => ({ response: "ok" }));
+    for (const item of items) {
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    }
+    expect(request).toHaveBeenCalledTimes(bodies.length);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes inline Atom content from an equally short summary", async () => {
+    await pollForSummaries(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Demo</title>
+      <entry><title>Body</title><link href="https://example.org/a"/><content>Same text</content></entry>
+      <entry><title>Teaser</title><link href="https://example.org/b"/><summary>Same text</summary></entry>
+      <entry><title>Preview</title><link href="https://example.org/c"/><content type="html">Preview. &lt;a&gt;Read more&lt;/a&gt;</content></entry>
+    </feed>`);
+    const result = await env.DB.prepare(
+      "SELECT title, requires_retrieval FROM item_summaries JOIN items ON items.id = item_id ORDER BY title",
+    ).all();
+    expect(result.results).toEqual([
+      { title: "Body", requires_retrieval: 0 },
+      { title: "Preview", requires_retrieval: 1 },
+      { title: "Teaser", requires_retrieval: 1 },
+    ]);
+  });
+
+  it("switches both Reader responses only for eligible new Items and retains starred summaries", async () => {
+    const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+    const db = getDb(env.DB);
+    await db.insert(apiTokens).values({
+      id: "reader",
+      userId: "dev-user-id",
+      name: "Reader",
+      tokenHash: await sha256("fixture"),
+      createdAt: POLLED_AT,
+    });
+    const old = article("old", "blog.example.test");
+    await pollResponse(feedId, 1, rss(old));
+    const settings = {
+      enabled: true,
+      model: "@cf/meta/llama-3.2-3b-instruct",
+      defaultPrompt: "Explain it.",
+      dailyLimit: 25,
+    };
+    const rule = {
+      hostname: "blog.example.test",
+      enabled: true,
+      promptExtension: "Give examples.",
+    };
+    await save("", settings);
+    await save("/rules", { ...rule, previous: null });
+    const body = rss(
+      old +
+        article("new", "BLOG.example.test.") +
+        article("other", "sub.blog.example.test"),
+    );
+    expect(await pollResponse(feedId, 2, body)).toMatchObject({ newItems: 2 });
+    const id = await deriveItemId("new");
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT item_id, status, requires_retrieval FROM item_summaries",
+        ).all()
+      ).results,
+    ).toEqual([{ item_id: id, status: "pending", requires_retrieval: 1 }]);
+    await db
+      .insert(itemState)
+      .values({ itemId: id, userId: "dev-user-id", isRead: 1, isStarred: 1 });
+
+    // Compare the entire wire Item so a change outside summary.content fails.
+    const page = "contents?s=user/-/state/com.google/reading-list";
+    const byId = "items/contents?i=tag:google.com,2005:reader/item/" + id;
+    const [original] = await readStream(byId);
+    expect(original).toMatchObject({
+      title: "new",
+      author: "Ada",
+      summary: { content: "Original" },
+      categories: [
+        "user/-/state/com.google/reading-list",
+        "user/-/state/com.google/read",
+        "user/-/state/com.google/starred",
+      ],
+    });
+    async function checkBoth(content: string) {
+      const expected = { ...original, summary: { content } };
+      expect(await readStream(byId)).toEqual([expected]);
+      const rows = await readStream(page);
+      expect(rows).toContainEqual(expected);
+      expect(
+        rows
+          .filter((row) => row.title !== "new")
+          .map((row) => row.summary.content),
+      ).toEqual(["Original", "Original"]);
+    }
+    await checkBoth("Original");
+    const rendered =
+      '<p><strong>AI summary</strong></p>\n    <p>&lt;b&gt;A &amp; B&lt;/b&gt;</p>\n    <p><a href="https://blog.example.test./post?a=1&amp;b=2">Read original article</a></p>';
+    await env.DB.exec(
+      "UPDATE item_summaries SET status = 'completed', summary = '<b>A & B</b>'",
+    );
+    await pollResponse(feedId, 3, body);
+    await checkBoth(rendered);
+    await save("", { ...settings, enabled: false });
+    await checkBoth("Original");
+    await save("", settings);
+    await checkBoth(rendered);
+    await save("/rules", { ...rule, previous: rule.hostname, enabled: false });
+    await checkBoth("Original");
+    await save("/rules", {
+      ...rule,
+      previous: rule.hostname,
+      promptExtension: "New instructions.",
+    });
+    await checkBoth(rendered);
+    expect(
+      await env.DB.prepare("SELECT count(*) AS n FROM item_summaries").first(
+        "n",
+      ),
+    ).toBe(1);
+    for (const status of ["failed", "skipped", "pending"]) {
+      await env.DB.prepare("UPDATE item_summaries SET status = ?")
+        .bind(status)
+        .run();
+      await checkBoth("Original");
+    }
+    for (const invalid of [null, "   ", "x".repeat(8193)]) {
+      await env.DB.prepare(
+        "UPDATE item_summaries SET status = 'completed', summary = ?",
+      )
+        .bind(invalid)
+        .run();
+      await checkBoth("Original");
+    }
+    await env.DB.exec("UPDATE item_summaries SET summary = 'Valid completion'");
+    await env.DB.exec("DELETE FROM subscriptions");
+    expect(await readStream(page)).toEqual([]);
+    expect(await readStream(byId)).toEqual([]);
+    const retention = createRetentionManager(
+      env.DB,
+      () => POLLED_AT + 40 * 86_400_000,
+    );
+    await retention.purge(30);
+    expect(
+      await env.DB.prepare("SELECT item_id FROM item_summaries").first(
+        "item_id",
+      ),
+    ).toBe(id);
+    await env.DB.exec("UPDATE item_state SET is_starred = 0");
+    await retention.purge(30);
+    expect(
+      await env.DB.prepare("SELECT item_id FROM item_summaries").first(),
+    ).toBeNull();
+  });
+
   it.each([
     {
       name: "absent Content-Type",

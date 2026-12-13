@@ -4,5 +4,6 @@ declare namespace Cloudflare {
   interface Env {
     CF_API_TOKEN?: string;
     DEV_MODE?: string;
+    SUMMARY_DEMO_PAGE?: string;
   }
 }

@@ -31,8 +31,15 @@ describe("consequential Worker configuration", () => {
     expect(worker.previewUrls).toBe(false);
   });
 
-  it("configures exactly the schedules exercised by scheduled dispatch tests", () => {
+  it("consumes the producer queue separately from the two polling and cleanup schedules", () => {
     expect(worker.triggers).toEqual([
+      {
+        type: "queue",
+        name: worker.env.SUMMARY_QUEUE.name,
+        maxBatchSize: 1,
+        maxRetries: 3,
+        retryDelay: 60,
+      },
       { type: "scheduled", schedule: "*/30 * * * *" },
       { type: "scheduled", schedule: "0 3 * * 1" },
     ]);

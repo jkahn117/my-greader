@@ -1460,6 +1460,42 @@ async function runWorkflow(
 }
 
 describe("Cycle Run outcomes", () => {
+  it("keeps a successful poll and recovers a failed summary send on an empty cycle", async () => {
+    const [feed] = await seedDueFeeds(1);
+    await env.DB.exec("UPDATE summary_settings SET enabled = 1");
+    await env.DB.exec(
+      "INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('article.test', 1, 0, 0)",
+    );
+    const rss = `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>News</title>
+      <item><title>First</title><link>https://article.test/post</link>
+      <content:encoded><![CDATA[<p>Full article</p>]]></content:encoded></item></channel></rss>`;
+    const fetch = vi.fn(async () => new Response(rss));
+    vi.stubGlobal("fetch", fetch);
+    const sendBatch = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const bindings = workflowEnv({ SUMMARY_QUEUE: { sendBatch } });
+    await runWorkflow("first", "scheduled", immediateStep(), bindings);
+    expect(await readAttempt("first:" + feed.id)).toMatchObject({
+      outcome: "new_items",
+      new_items: 1,
+    });
+    const row = await env.DB.prepare(
+      "SELECT item_id, status, requires_retrieval FROM item_summaries",
+    ).first();
+    expect(row).toMatchObject({ status: "pending", requires_retrieval: 0 });
+    const health = await env.DB.prepare("SELECT * FROM feeds").first();
+    expect(health).toMatchObject({
+      consecutive_errors: 0,
+      deactivated_at: null,
+    });
+    await runWorkflow("empty", "scheduled", immediateStep(), bindings);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sendBatch).toHaveBeenCalledTimes(2);
+    expect(sendBatch).toHaveBeenLastCalledWith([{ body: row?.item_id }]);
+    expect(await env.DB.prepare("SELECT * FROM feeds").first()).toEqual(health);
+  });
+
   it("records an oversized Feed failure before polling the ninth Feed in a later batch", async () => {
     const dueFeeds = await seedDueFeeds(9);
     const [oversizedFeed] = dueFeeds;
@@ -1522,6 +1558,7 @@ describe("Cycle Run outcomes", () => {
       "fetch-batch-0",
       "fetch-batch-1",
       "record-cycle",
+      "dispatch-summaries",
     ]);
     expect(timeout).toHaveBeenCalledWith(15_000);
     expect(await readAttempt(`${cycleId}:${ninthFeed.id}`)).toMatchObject({
@@ -1612,6 +1649,7 @@ describe("Cycle Run outcomes", () => {
       "fetch-batch-0",
       "fetch-batch-1",
       "record-cycle",
+      "dispatch-summaries",
     ]);
     expect(await readAttempt(`${cycleId}:${ninthFeed.id}`)).toMatchObject({
       outcome: "new_items",

@@ -157,6 +157,49 @@ export const items = sqliteTable("items", {
   ),
 });
 
+// Global policy. Disabling a rule hides completions without deleting them.
+export const summarySettings = sqliteTable("summary_settings", {
+  id: integer("id").primaryKey(),
+  enabled: integer("enabled").notNull().default(0),
+  model: text("model").notNull().default(""),
+  defaultPrompt: text("default_prompt").notNull(),
+  dailyLimit: integer("daily_limit").notNull().default(25),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const summaryRules = sqliteTable("summary_rules", {
+  hostname: text("hostname").primaryKey(),
+  enabled: integer("enabled").notNull().default(0),
+  promptExtension: text("prompt_extension").notNull().default(""),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const itemSummaries = sqliteTable("item_summaries", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => items.id, { onDelete: "cascade" }),
+  hostname: text("hostname").notNull(),
+  requiresRetrieval: integer("requires_retrieval").notNull(),
+  alternateFeedBody: text("alternate_feed_body"),
+  status: text("status", {
+    enum: ["pending", "processing", "completed", "skipped", "failed"],
+  })
+    .notNull()
+    .default("pending"),
+  summary: text("summary"),
+  model: text("model"),
+  attempts: integer("attempts").notNull().default(0),
+  diagnostic: text("diagnostic"),
+  reservedAt: integer("reserved_at"),
+  claimId: text("claim_id"),
+  claimExpiresAt: integer("claim_expires_at"),
+  promptTokens: integer("prompt_tokens"),
+  completionTokens: integer("completion_tokens"),
+  createdAt: integer("created_at").notNull(),
+  completedAt: integer("completed_at"),
+});
+
 // Per-user read and starred state
 export const itemState = sqliteTable(
   "item_state",

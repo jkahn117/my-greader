@@ -1,5 +1,6 @@
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { WorkflowEntrypoint } from "cloudflare:workers";
+import { dispatchSummaries } from "../feed/summary-jobs";
 import { logger } from "../lib/logger";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createMetrics, ParseStatus } from "../lib/metrics";
@@ -15,6 +16,7 @@ type Params = { triggerReason: PollTriggerReason };
 /** Bindings used by the polling workflow, including values overridden by tests. */
 export type PollingWorkflowEnv = Pick<Env, "DB" | "ANALYTICS"> & {
   ANALYTICS_ENABLED: string;
+  SUMMARY_QUEUE?: Pick<Queue<string>, "sendBatch">;
 };
 
 /** Minimal Workflow step contract used by the adapter and its local tests. */
@@ -52,7 +54,10 @@ const FEEDS_PER_STEP = 8;
 // The adapter keeps the binding's useful type separate from its runtime
 // disposal capability. Local test bindings have no disposer and use a no-op.
 // ---------------------------------------------------------------------------
-type RpcBinding = D1Database | AnalyticsEngineDataset;
+type RpcBinding =
+  | D1Database
+  | AnalyticsEngineDataset
+  | Pick<Queue<string>, "sendBatch">;
 
 function rpcDisposer(binding: RpcBinding): Disposable {
   return {
@@ -149,6 +154,24 @@ export async function runFeedPollingWorkflow(
 
     throw error;
   }
+
+  // Recovery runs even on an empty cycle. Never retry polling for a queue outage.
+  await step.do("dispatch-summaries", async () => {
+    try {
+      const queue = env.SUMMARY_QUEUE;
+      if (!queue) {
+        return;
+      }
+      const db = env.DB;
+      using _queue = rpcDisposer(queue);
+      using _db = rpcDisposer(db);
+      await dispatchSummaries(db, queue);
+    } catch {
+      logger.warn("Summary dispatch failed; will retry next cycle", {
+        cycleRunId: event.instanceId,
+      });
+    }
+  });
 }
 
 /** Coordinates selection and step placement while FeedPoller owns Feed policy. */
