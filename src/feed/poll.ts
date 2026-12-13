@@ -84,11 +84,12 @@ type ItemCommitRow = {
   fetchedAt: number;
   hostname: string | null;
   requiresRetrieval: boolean;
+  alternateFeedBody: string | null;
 };
 
 type Candidate = Pick<
   ItemCommitRow,
-  "id" | "url" | "hostname" | "requiresRetrieval"
+  "id" | "url" | "hostname" | "requiresRetrieval" | "alternateFeedBody"
 >;
 type ItemChunk = { itemJson: string; candidates: Array<Candidate> };
 
@@ -1186,8 +1187,9 @@ export function createFeedPoller(
       commitStatements.push(
         dbBinding
           .prepare(
-            `INSERT INTO item_summaries (item_id, hostname, requires_retrieval, created_at)
-            SELECT i.id, r.hostname, json_extract(j.value, '$.requiresRetrieval'), i.fetched_at
+            `INSERT INTO item_summaries (item_id, hostname, requires_retrieval, alternate_feed_body, created_at)
+            SELECT i.id, r.hostname, json_extract(j.value, '$.requiresRetrieval'),
+                   json_extract(j.value, '$.alternateFeedBody'), i.fetched_at
               FROM summary_settings g
               CROSS JOIN json_each(?) j
               JOIN summary_rules r ON r.hostname = json_extract(j.value, '$.hostname')
@@ -1566,7 +1568,7 @@ async function prepareItemChunks(
 
       const raw = [
         item.content,
-        item.contentEncoded,
+        item.fullBody,
         item.summary,
         item.contentSnippet,
       ]
@@ -1576,6 +1578,26 @@ async function prepareItemChunks(
         raw.length > 500 ? (extractReadableContent(raw) ?? raw) : raw;
 
       const content = trimContent(cleaned, MAX_CONTENT_BYTES);
+      // Keep Reader's longest-field policy. A shorter full field still beats
+      // a longer description for inference, without changing items.content.
+      // Some publishers put a teaser in the nominal full-body field.
+      const tail = item.fullBody
+        ?.slice(-512)
+        .replaceAll(/<[^>]+>/g, "")
+        .trim();
+      const full =
+        item.fullBody?.trim() &&
+        !/(?:read more|continue reading|read the full (?:post|article))\s*[.→…»]*$/i.test(
+          tail ?? "",
+        )
+          ? item.fullBody
+          : null;
+      const alternateFeedBody =
+        full &&
+        full !== raw &&
+        new TextEncoder().encode(full).length <= MAX_CONTENT_BYTES
+          ? full
+          : null;
       return {
         id: await deriveItemId(guid),
         feedId: feed.id,
@@ -1583,9 +1605,9 @@ async function prepareItemChunks(
         url: itemUrl,
         content,
         hostname: articleUrl(itemUrl)?.hostname.replace(/\.$/, "") ?? null,
-        // Both parsers map RSS content:encoded and Atom content here.
+        alternateFeedBody,
         requiresRetrieval:
-          !raw || raw !== item.contentEncoded || content !== cleaned,
+          !alternateFeedBody && (!full || full !== raw || content !== cleaned),
         author,
         publishedAt,
         fetchedAt: time,
@@ -1605,7 +1627,8 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<ItemChunk> {
   let currentBytes = 2;
 
   for (const row of rows) {
-    const serialized = JSON.stringify(row);
+    const { alternateFeedBody, ...stored } = row;
+    const serialized = JSON.stringify(stored);
     const rowBytes = encoder.encode(serialized).length;
 
     // A row must fit on its own, including the brackets around the array.
@@ -1615,11 +1638,24 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<ItemChunk> {
       );
     }
 
+    const { id, url, hostname, requiresRetrieval } = row;
+    const candidate = {
+      id,
+      url,
+      hostname,
+      requiresRetrieval,
+      alternateFeedBody,
+    };
+    // Both parameters use the same chunk boundaries. Only the alternate
+    // body can make a candidate larger than its corresponding Item.
+    const budget = alternateFeedBody
+      ? Math.max(rowBytes, encoder.encode(JSON.stringify(candidate)).length)
+      : rowBytes;
     const separatorBytes = current.length === 0 ? 0 : 1;
 
     if (
       current.length > 0 &&
-      currentBytes + separatorBytes + rowBytes > MAX_D1_JSON_PARAMETER_BYTES
+      currentBytes + separatorBytes + budget > MAX_D1_JSON_PARAMETER_BYTES
     ) {
       chunks.push({ itemJson: `[${current.join(",")}]`, candidates });
       candidates = [];
@@ -1627,13 +1663,11 @@ function chunkItemRows(rows: Array<ItemCommitRow>): Array<ItemChunk> {
       currentBytes = 2;
     }
 
-    // Never bind the article body twice in the same D1 batch.
-    const { id, url, hostname, requiresRetrieval } = row;
     if (hostname) {
-      candidates.push({ id, url, hostname, requiresRetrieval });
+      candidates.push(candidate);
     }
     current.push(serialized);
-    currentBytes += (current.length === 1 ? 0 : 1) + rowBytes;
+    currentBytes += (current.length === 1 ? 0 : 1) + budget;
   }
 
   if (current.length > 0) {

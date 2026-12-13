@@ -28,7 +28,7 @@ export interface FallbackFeedItem {
   title: string | null;
   link: string | null;
   content: string | null;
-  contentEncoded: string | null;
+  fullBody: string | null;
   summary: string | null;
   contentSnippet: string | null;
   creator: string | null;
@@ -155,7 +155,7 @@ function parseRssItems(root: FeedElement): Array<FallbackFeedItem> {
       title: text(el, "title"),
       link: text(el, "link"),
       content,
-      contentEncoded,
+      fullBody: contentEncoded,
       summary: description,
       contentSnippet: description ? stripHtml(description) : null,
       creator: textByName(el, "dc:creator") ?? text(el, "author"),
@@ -184,7 +184,7 @@ function parseAtomEntries(root: FeedElement): Array<FallbackFeedItem> {
       link:
         attr(el, 'link[rel="alternate"]', "href") ?? attr(el, "link", "href"),
       content,
-      contentEncoded: content,
+      fullBody: attr(el, "content", "src") ? null : content,
       summary,
       contentSnippet: summary
         ? stripHtml(summary)

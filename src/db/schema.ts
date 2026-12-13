@@ -181,6 +181,7 @@ export const itemSummaries = sqliteTable("item_summaries", {
     .references(() => items.id, { onDelete: "cascade" }),
   hostname: text("hostname").notNull(),
   requiresRetrieval: integer("requires_retrieval").notNull(),
+  alternateFeedBody: text("alternate_feed_body"),
   status: text("status", {
     enum: ["pending", "processing", "completed", "skipped", "failed"],
   })

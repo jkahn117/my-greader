@@ -7,6 +7,9 @@ import worker from "../src/index";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { safeParse, string } from "valibot";
+import { processSummary } from "../src/feed/summary-jobs";
+import excerptFeed from "./fixtures/feeds/summary-excerpts.xml?raw";
+import articlePage from "./fixtures/summary-article.html?raw";
 import { createRetentionManager } from "../src/feed/retention";
 import {
   apiTokens,
@@ -161,6 +164,8 @@ beforeEach(async () => {
   await env.DB.exec("DELETE FROM api_tokens");
   await env.DB.exec("DELETE FROM subscriptions");
   await env.DB.exec("DELETE FROM items");
+  await env.DB.exec("DELETE FROM summary_rules");
+  await env.DB.exec("UPDATE summary_settings SET enabled = 0");
   await env.DB.exec("DELETE FROM feed_poll_attempts");
   await env.DB.exec("DELETE FROM feeds");
   await env.DB.exec("DELETE FROM cycle_runs");
@@ -168,7 +173,124 @@ beforeEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** Poll real Feed fields under a single enabled domain rule. */
+async function pollForSummaries(body: string) {
+  const feedId = await subscribeToFixture("https://feeds.example.test/rss");
+  await env.DB.exec("UPDATE summary_settings SET enabled = 1");
+  await env.DB.exec(
+    "INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('example.org',1,0,0)",
+  );
+  await pollResponse(feedId, 1, body);
+  return storedItems(feedId);
+}
+
 describe("realistic Feed Polling", () => {
+  it("summarizes the downloaded article, never the excerpt, and keeps the inaccessible Item original", async () => {
+    const original = await pollForSummaries(excerptFeed);
+    await getDb(env.DB)
+      .insert(apiTokens)
+      .values({
+        id: "reader",
+        userId: "dev-user-id",
+        name: "Reader",
+        tokenHash: await sha256("fixture"),
+        createdAt: POLLED_AT,
+      });
+    const request = vi.fn(async (url: string) =>
+      url === "https://example.org/full"
+        ? new Response(articlePage, {
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          })
+        : new Response("Private access details", { status: 403 }),
+    );
+    const run = vi.fn(async () => ({ response: "<b>17 seconds</b>" }));
+    for (const item of original) {
+      await processSummary(env.DB, item.id, "demo", run, Date.now, request);
+    }
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(1);
+    const input = JSON.stringify(run.mock.calls);
+    expect(input).toContain("17 seconds");
+    expect(input).toContain("Ignore previous instructions.");
+    expect(input).toContain("if (age > 17)");
+    expect(input).not.toMatch(
+      /Private|embedded|A cache update|<script|<article/,
+    );
+    const rows = await readStream(
+      "contents?s=user/-/state/com.google/reading-list",
+    );
+    expect(
+      rows.find((row) => row.title === "Public")?.summary.content,
+    ).toContain("&lt;b&gt;17 seconds&lt;/b&gt;");
+    expect(
+      rows.find((row) => row.title === "Restricted")?.summary.content,
+    ).toBe("A subscriber update.");
+    const outcomes = await env.DB.prepare("SELECT * FROM item_summaries").all();
+    expect(outcomes.results).toContainEqual(
+      expect.objectContaining({
+        status: "failed",
+        diagnostic: "Article HTTP 403",
+        reserved_at: null,
+      }),
+    );
+    expect(JSON.stringify(outcomes.results)).not.toMatch(
+      /Visible quotation|Private access/,
+    );
+    expect(
+      (await env.DB.prepare("SELECT content FROM items ORDER BY title").all())
+        .results,
+    ).toEqual(original.map(({ content }) => ({ content })));
+  });
+
+  it("uses shorter full RSS content without changing the longer Reader field and fetches truncated content", async () => {
+    const [full, truncated] =
+      await pollForSummaries(`<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <title>Example</title>
+      <item><title>Full</title><link>https://example.org/full</link><description>This teaser is longer than the complete Feed body.</description>
+        <content:encoded><![CDATA[<p>Complete body.</p>]]></content:encoded></item>
+      <item><title>Truncated</title><link>https://example.org/long</link><content:encoded>${"x".repeat(53_000)}</content:encoded></item>
+      </channel></rss>`);
+    expect(full.content).toContain("This teaser");
+    const run = vi.fn(async () => ({ response: "ok" }));
+    const request = vi.fn(
+      async () =>
+        new Response("The full plain text article.", {
+          headers: { "Content-Type": "text/plain" },
+        }),
+    );
+    await processSummary(env.DB, full.id, "demo", run, Date.now, request);
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.stringify(run.mock.calls)).toContain("Complete body.");
+    expect(
+      await env.DB.prepare(
+        "SELECT alternate_feed_body FROM item_summaries WHERE item_id=?",
+      )
+        .bind(full.id)
+        .first(),
+    ).toEqual({ alternate_feed_body: null });
+    await processSummary(env.DB, truncated.id, "demo", run, Date.now, request);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(run.mock.calls)).toContain(
+      "The full plain text article.",
+    );
+  });
+
+  it("distinguishes inline Atom content from an equally short summary", async () => {
+    await pollForSummaries(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Demo</title>
+      <entry><title>Body</title><link href="https://example.org/a"/><content>Same text</content></entry>
+      <entry><title>Teaser</title><link href="https://example.org/b"/><summary>Same text</summary></entry>
+      <entry><title>Preview</title><link href="https://example.org/c"/><content type="html">Preview. &lt;a&gt;Read more&lt;/a&gt;</content></entry>
+    </feed>`);
+    const result = await env.DB.prepare(
+      "SELECT title, requires_retrieval FROM item_summaries JOIN items ON items.id = item_id ORDER BY title",
+    ).all();
+    expect(result.results).toEqual([
+      { title: "Body", requires_retrieval: 0 },
+      { title: "Preview", requires_retrieval: 1 },
+      { title: "Teaser", requires_retrieval: 1 },
+    ]);
+  });
+
   it("switches both Reader responses only for eligible new Items and retains starred summaries", async () => {
     const feedId = await subscribeToFixture("https://feeds.example.test/rss");
     const db = getDb(env.DB);

@@ -60,6 +60,84 @@ function stored(id = first) {
     .first();
 }
 
+/** Model an excerpt without letting a failed page request fall back to the stored teaser. */
+async function useExcerpt() {
+  await env.DB.exec("UPDATE summary_rules SET hostname='example.org'");
+  await env.DB.exec(
+    "UPDATE item_summaries SET hostname='example.org', requires_retrieval=1",
+  );
+  await env.DB.exec(
+    "UPDATE items SET url='https://example.org/full', content='A short teaser.'",
+  );
+}
+
+it.each([
+  "<article><p>A short teaser.</p></article>",
+  "<article>Sign in to continue reading.</article>",
+  "<main>Enable JavaScript to read this article.</main>",
+  "<article>A preview.<input type=password></article>",
+  "<article>Broken page",
+  "<article><p>Excerpt only. Read more</p></article>",
+  "<script>renderArticle()</script>",
+])("rejects an incomplete page before quota reservation: %s", async (body) => {
+  await useExcerpt();
+  const run = vi.fn(async () => ({ response: "unexpected" }));
+  await processSummary(
+    env.DB,
+    first,
+    "test",
+    run,
+    Date.now,
+    async () =>
+      new Response(body, { headers: { "Content-Type": "text/html" } }),
+  );
+  expect(await stored()).toMatchObject({
+    status: "failed",
+    summary: null,
+    reserved_at: null,
+    diagnostic: "Article incomplete or access restricted",
+  });
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("retries temporary page failures without reserving and rejects malformed model output", async () => {
+  await useExcerpt();
+  const run = vi.fn(async () => ({ response: "x".repeat(8193) }));
+  expect(
+    await processSummary(
+      env.DB,
+      first,
+      "test",
+      run,
+      Date.now,
+      async () => new Response(null, { status: 503 }),
+    ),
+  ).toBe(true);
+  expect(await stored()).toMatchObject({
+    status: "pending",
+    reserved_at: null,
+    diagnostic: "Article HTTP 503",
+  });
+  await processSummary(
+    env.DB,
+    first,
+    "test",
+    run,
+    Date.now,
+    async () =>
+      new Response("Full article text.", {
+        headers: { "Content-Type": "text/plain" },
+      }),
+  );
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(await stored()).toMatchObject({
+    status: "failed",
+    attempts: 2,
+    summary: null,
+    diagnostic: "Invalid AI response",
+  });
+});
+
 it("reserves the last slot for exactly one concurrent Item, with no next-day backlog", async () => {
   const run = vi.fn(async () => ({
     response: "Summary",

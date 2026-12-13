@@ -1,0 +1,7 @@
+<rss version="2.0"><channel>
+  <title>Excerpt demo</title>
+  <link>https://example.org/</link>
+  <description>Two excerpt-only Items</description>
+  <item><title>Public</title><link>https://example.org/full</link><description>A cache update.</description></item>
+  <item><title>Restricted</title><link>https://example.org/locked</link><description>A subscriber update.</description></item>
+</channel></rss>

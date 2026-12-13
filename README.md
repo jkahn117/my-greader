@@ -19,7 +19,9 @@ Before a fresh deployment or upgrade, apply the D1 migrations below and make sur
 
 Summaries default to off. Before enabling them, configure a gateway matching `AI_GATEWAY_ID` and confirm Workers AI access and billing. The `AI` binding routes requests through AI Gateway without a separate gateway token. The supported models are `@cf/meta/llama-3.1-8b-instruct-fp8` and `@cf/meta/llama-3.2-3b-instruct`. Third-party models need separate gateway billing or provider credentials and a verified adapter before use. The daily Item limit does not cap spend. Set monetary controls in AI Gateway and authorize a live smoke test separately.
 
-Local development uses a fixed response instead of Workers AI. Remote bindings are off in Vite and Vitest. Follow the [local summary demo](docs/operator/summary-demo.md) to check delivery and quota without a provider account.
+Enabling a domain also authorizes public HTTPS requests to that exact hostname for excerpts and truncated Items. Review the hostname before enabling it. The Worker uses `global_fetch_strictly_public` for all global fetches, including Feed polling. Requests to your own zone follow its public routes.
+
+Local development uses fixture pages and a fixed response instead of external article requests or Workers AI. Remote bindings are off in Vite and Vitest. Follow the [local summary demo](docs/operator/summary-demo.md) to check delivery and quota without a provider account.
 
 ## Fresh deployment
 

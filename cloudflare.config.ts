@@ -8,7 +8,11 @@ export default {
     name: "my-greader",
     entrypoint,
     compatibilityDate: "2025-08-03",
-    compatibilityFlags: ["nodejs_compat", "enable_ctx_exports"],
+    compatibilityFlags: [
+      "nodejs_compat",
+      "enable_ctx_exports",
+      "global_fetch_strictly_public",
+    ],
     workersDev: false,
     previewUrls: false,
     domains: [

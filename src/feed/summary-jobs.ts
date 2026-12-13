@@ -1,3 +1,5 @@
+import { retrieveArticle } from "./article";
+import type { ArticleFetch } from "./article";
 import { logger } from "../lib/logger";
 import { inferenceResult, prepareInference } from "./summary-inference";
 import type { SummaryInput, SummarySource } from "./summary-inference";
@@ -14,6 +16,8 @@ type Runner = (
   options: GatewayOptions,
 ) => Promise<AiTextGenerationOutput>;
 interface Job extends SummarySource {
+  url: string | null;
+  hostname: string;
   attempts: number;
   enabled: number;
   requiresRetrieval: number;
@@ -42,7 +46,7 @@ async function claimJob(
     // A crash during the last attempt must not grant a fourth inference.
     db
       .prepare(`UPDATE item_summaries SET status = 'failed', completed_at = ?,
-        diagnostic = 'Final processing claim expired', claim_id = NULL, claim_expires_at = NULL
+        diagnostic = 'Final processing claim expired', alternate_feed_body = NULL, claim_id = NULL, claim_expires_at = NULL
       WHERE item_id = ? AND attempts >= ? AND ${available}`)
       .bind(now, id, MAX_ATTEMPTS, now),
     db
@@ -51,7 +55,8 @@ async function claimJob(
       WHERE item_id = ? AND ${available}`)
       .bind(claim, now + CLAIM_MS, id, now),
     db
-      .prepare(`SELECT s.attempts, s.requires_retrieval AS requiresRetrieval, i.content,
+      .prepare(`SELECT s.attempts, s.requires_retrieval AS requiresRetrieval, i.url, s.hostname,
+      coalesce(s.alternate_feed_body, i.content) AS content,
       g.model, g.default_prompt AS prompt, r.prompt_extension AS extension,
       (g.enabled = 1 AND r.enabled = 1) AS enabled
       FROM item_summaries s JOIN items i ON i.id = s.item_id
@@ -91,6 +96,7 @@ export async function processSummary(
   gateway: string,
   run: Runner,
   clock = Date.now,
+  fetchArticle: ArticleFetch = fetch,
 ) {
   const claim = crypto.randomUUID();
   const job = await claimJob(db, id, claim, clock());
@@ -107,12 +113,14 @@ export async function processSummary(
     const now = clock();
     const updated = await db
       .prepare(`UPDATE item_summaries SET status = ?, diagnostic = ?, summary = ?,
+      alternate_feed_body = CASE WHEN ? = 'pending' THEN alternate_feed_body END,
       prompt_tokens = ?, completion_tokens = ?, completed_at = ?, claim_id = NULL, claim_expires_at = NULL
       WHERE item_id = ? AND claim_id = ? AND claim_expires_at > ?`)
       .bind(
         status,
         diagnostic,
         result?.text ?? null,
+        status,
         result?.usage?.prompt_tokens ?? null,
         result?.usage?.completion_tokens ?? null,
         status === "pending" ? null : now,
@@ -127,10 +135,16 @@ export async function processSummary(
   if (!job.enabled) {
     return finish("skipped", "Summaries or domain rule disabled");
   }
-  if (job.requiresRetrieval) {
-    return finish("skipped", "Full article retrieval required");
+  const page = job.requiresRetrieval
+    ? await retrieveArticle(job.url, job.hostname, fetchArticle)
+    : undefined;
+  if (page && "error" in page) {
+    return finish(
+      page.retry && job.attempts < MAX_ATTEMPTS ? "pending" : "failed",
+      page.error,
+    );
   }
-  const request = prepareInference(job);
+  const request = prepareInference(job, page);
   if ("error" in request) {
     return finish("failed", request.error);
   }
@@ -173,8 +187,20 @@ export async function processSummary(
 /** Local development never calls a remote model, even with credentials present. */
 export async function consumeSummaries(
   batch: Pick<MessageBatch<unknown>, "messages">,
-  env: Pick<Env, "DB" | "AI" | "AI_GATEWAY_ID" | "DEV_MODE">,
+  env: Pick<
+    Env,
+    "DB" | "AI" | "AI_GATEWAY_ID" | "DEV_MODE" | "SUMMARY_DEMO_PAGE"
+  >,
 ) {
+  const request: ArticleFetch =
+    env.DEV_MODE === "true"
+      ? async (url) =>
+          url === "https://example.org/full" && env.SUMMARY_DEMO_PAGE
+            ? new Response(env.SUMMARY_DEMO_PAGE, {
+                headers: { "Content-Type": "text/html" },
+              })
+            : new Response(null, { status: 403 })
+      : fetch;
   const run: Runner =
     env.DEV_MODE === "true"
       ? async () => ({ response: "Local fixture summary" })
@@ -188,7 +214,16 @@ export async function consumeSummaries(
       continue;
     }
     try {
-      if (await processSummary(env.DB, message.body, env.AI_GATEWAY_ID, run)) {
+      if (
+        await processSummary(
+          env.DB,
+          message.body,
+          env.AI_GATEWAY_ID,
+          run,
+          Date.now,
+          request,
+        )
+      ) {
         message.retry({ delaySeconds: 60 });
       } else {
         message.ack();

@@ -46,6 +46,41 @@ Expect one `completed` row with `Local fixture summary` and one `skipped` row wi
 pnpm test:development test/summary-jobs.test.ts
 ```
 
+## Compare a retrieved article with a restricted page
+
+Start the same loopback fixture server as above. In a fresh checkout, copy the sample development variables, migrate local D1 and seed the excerpt Feed instead:
+
+```bash
+cp -n .dev.vars.sample .dev.vars
+pnpm exec cf d1 migrations apply 63efba50-bf5f-497c-8f1e-e0c4c341546d --local --dir drizzle
+db=$(find .cloudflare/state/v3/d1 -name '*.sqlite' ! -name metadata.sqlite)
+sqlite3 -bail "$db" <<'SQL'
+UPDATE summary_settings SET enabled=1, daily_limit=2;
+INSERT INTO summary_rules (hostname, enabled, created_at, updated_at) VALUES ('example.org',1,0,0);
+INSERT INTO users (id,email,created_at) VALUES ('demo','demo@example.test',0);
+INSERT INTO feeds (id,feed_url,title) VALUES ('demo','http://127.0.0.1:5189/summary-excerpts.xml','Demo');
+INSERT INTO subscriptions (id,user_id,feed_id) VALUES ('demo','demo','demo');
+INSERT INTO api_tokens (id, user_id, name, token_hash, created_at)
+VALUES ('demo', 'demo', 'Local demo', '92c52758741f3d797a66791e29f6500024fb06b6cb369abb216f3212332f9438', 1);
+SQL
+pnpm dev
+```
+
+Trigger polling in another terminal, then fetch both Items after the queue drains:
+
+```bash
+curl -fsS -X POST http://localhost:5173/app/api/feeds/sync -d '{"force":true}'
+curl -fsS -H 'Authorization: GoogleLogin auth=summary-demo' 'http://localhost:5173/reader/api/0/stream/contents?s=feed/demo'
+```
+
+The public Item should show a labeled summary. The restricted Item should still say `A subscriber update.` Development serves `test/fixtures/summary-article.html` for the public URL and returns HTTP 403 for every other article URL. No external page or AI request is made.
+
+The public page says the cache clears in 17 seconds. The excerpt omits that fact. Check that it reaches the model, while hidden text and page metadata do not:
+
+```bash
+pnpm test:development test/realistic-feed-polling.test.ts -t 'downloaded article'
+```
+
 ## Switch both Reader endpoints manually
 
 Use a separate fresh store. For a manual demo, start just after ingestion. Apply the migrations to local D1 and seed one pending Item and one unmatched Item. Use Bash and SQLite 3 from the project root.
