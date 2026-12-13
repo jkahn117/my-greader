@@ -19,7 +19,21 @@ export type SummaryRule = {
   promptExtension: string;
 };
 
+export type SummaryActivity = {
+  itemId: string;
+  title: string | null;
+  hostname: string;
+  model: string | null;
+  status: "pending" | "processing" | "completed" | "skipped" | "failed";
+  time: number;
+  diagnostic: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+};
+
 export type SummaryConfiguration = {
+  today: { used: number; completed: number; failed: number; skipped: number };
+  activity: Array<SummaryActivity>;
   settings: SummarySettings;
-  rules: Array<SummaryRule>;
+  rules: Array<SummaryRule & { used: number }>;
 };

@@ -1,3 +1,4 @@
+import { fixtureInference, fixturePage } from "./summary-fixtures";
 import { retrieveArticle } from "./article";
 import type { ArticleFetch } from "./article";
 import { logger } from "../lib/logger";
@@ -108,7 +109,7 @@ export async function processSummary(
   async function finish(
     status: "completed" | "skipped" | "failed" | "pending",
     diagnostic: string | null,
-    result?: NonNullable<ReturnType<typeof inferenceResult>>,
+    result?: ReturnType<typeof inferenceResult>,
   ) {
     const now = clock();
     const updated = await db
@@ -179,9 +180,9 @@ export async function processSummary(
     );
   }
   const result = inferenceResult(response);
-  return result
+  return result.text
     ? finish("completed", null, result)
-    : finish("failed", "Invalid AI response");
+    : finish("failed", "Invalid AI response", result);
 }
 
 /** Local development never calls a remote model, even with credentials present. */
@@ -194,16 +195,11 @@ export async function consumeSummaries(
 ) {
   const request: ArticleFetch =
     env.DEV_MODE === "true"
-      ? async (url) =>
-          url === "https://example.org/full" && env.SUMMARY_DEMO_PAGE
-            ? new Response(env.SUMMARY_DEMO_PAGE, {
-                headers: { "Content-Type": "text/html" },
-              })
-            : new Response(null, { status: 403 })
+      ? async (url) => fixturePage(url, env.SUMMARY_DEMO_PAGE)
       : fetch;
   const run: Runner =
     env.DEV_MODE === "true"
-      ? async () => ({ response: "Local fixture summary" })
+      ? async (model, input) => fixtureInference(model, input)
       : (model, input, gateway) => env.AI.run(model, input, { gateway });
   for (const message of batch.messages) {
     if (

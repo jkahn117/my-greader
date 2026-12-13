@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getDb } from "../lib/db";
-import { summarySettings, summaryRules } from "../db/schema";
+import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
+import {
+  summarySettings,
+  summaryRules,
+  itemSummaries as jobs,
+  items,
+} from "../db/schema";
 import {
   pipe,
   string,
@@ -82,11 +88,51 @@ summaryHandler.use("*", bodyLimit({ maxSize: 32 * 1024 }));
 /** Read both projections at the same D1 snapshot. */
 async function configuration(db: D1Database): Promise<SummaryConfiguration> {
   const database = getDb(db);
-  const [[row], domains] = await database.batch([
+  const now = new Date();
+  const start = now.setUTCHours(0, 0, 0, 0);
+  const end = now.setUTCDate(now.getUTCDate() + 1);
+  const time = sql<number>`coalesce(${jobs.completedAt},${jobs.reservedAt},${jobs.createdAt})`;
+  // A retry can finish today against yesterday's reservation. Count each by its own clock.
+  const [[row], domains, usage, outcomes, activity] = await database.batch([
     database.select().from(summarySettings),
     database.select().from(summaryRules).orderBy(summaryRules.hostname),
+    database
+      .select({ hostname: jobs.hostname, n: count() })
+      .from(jobs)
+      .where(and(gte(jobs.reservedAt, start), lt(jobs.reservedAt, end)))
+      .groupBy(jobs.hostname),
+    database
+      .select({ status: jobs.status, n: count() })
+      .from(jobs)
+      .where(and(gte(jobs.completedAt, start), lt(jobs.completedAt, end)))
+      .groupBy(jobs.status),
+    database
+      .select({
+        itemId: jobs.itemId,
+        title: sql<string | null>`substr(${items.title},1,200)`,
+        hostname: jobs.hostname,
+        model: jobs.model,
+        status: jobs.status,
+        time,
+        diagnostic: jobs.diagnostic,
+        promptTokens: jobs.promptTokens,
+        completionTokens: jobs.completionTokens,
+      })
+      .from(jobs)
+      .innerJoin(items, eq(items.id, jobs.itemId))
+      .orderBy(desc(time), desc(jobs.itemId))
+      .limit(20),
   ]);
+  const used = new Map(usage.map((row) => [row.hostname, row.n]));
+  const totals = new Map(outcomes.map((row) => [row.status, row.n]));
   return {
+    activity,
+    today: {
+      used: usage.reduce((sum, row) => sum + row.n, 0),
+      completed: totals.get("completed") ?? 0,
+      failed: totals.get("failed") ?? 0,
+      skipped: totals.get("skipped") ?? 0,
+    },
     settings: {
       model: row.model,
       dailyLimit: row.dailyLimit,
@@ -95,6 +141,7 @@ async function configuration(db: D1Database): Promise<SummaryConfiguration> {
     },
     rules: domains.map(({ hostname, promptExtension, enabled }) => ({
       hostname,
+      used: used.get(hostname) ?? 0,
       promptExtension,
       enabled: !!enabled,
     })),

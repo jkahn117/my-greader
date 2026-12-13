@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { safeParse, string } from "valibot";
 import { processSummary } from "../src/feed/summary-jobs";
+import { fixtureInference, fixturePage } from "../src/feed/summary-fixtures";
 import domains from "./fixtures/feeds/summary-domains.xml?raw";
 import excerptFeed from "./fixtures/feeds/summary-excerpts.xml?raw";
 import articlePage from "./fixtures/summary-article.html?raw";
@@ -216,9 +217,13 @@ describe("realistic Feed Polling", () => {
     const rules = [
       {
         hostname: "blog.cloudflare.com",
-        promptExtension: "Show customer impact.",
+        promptExtension:
+          "Explain the impact for a Cloudflare customer or developer with a concrete example.",
       },
-      { hostname: "flaviocopes.com", promptExtension: "Keep it short." },
+      {
+        hostname: "flaviocopes.com",
+        promptExtension: "Give me a short narrative, not a bullet list.",
+      },
     ];
     for (const rule of rules) {
       await save("/rules", { ...rule, previous: null, enabled: true });
@@ -226,9 +231,30 @@ describe("realistic Feed Polling", () => {
     await pollResponse(feedId, 1, domains);
     const articles = await storedItems(feedId);
     expect(articles).toHaveLength(2);
+    const db = getDb(env.DB);
+    await db.insert(apiTokens).values({
+      id: "reader",
+      userId: "dev-user-id",
+      name: "Reader",
+      tokenHash: await sha256("fixture"),
+      createdAt: POLLED_AT,
+    });
+    await db.insert(itemState).values(
+      articles.map((item) => ({
+        itemId: item.id,
+        userId: "dev-user-id",
+        isRead: 1,
+        isStarred: 1,
+      })),
+    );
+    const page = "contents?s=user/-/state/com.google/reading-list";
+    const original = await readStream(page);
+    const request = vi.fn(async (url: string) => fixturePage(url));
     for (const [index, item] of articles.entries()) {
-      const run = vi.fn(async () => ({ response: "Summary" }));
-      await processSummary(env.DB, item.id, "fixture", run);
+      const run = vi.fn(async (...args: Parameters<typeof fixtureInference>) =>
+        fixtureInference(...args),
+      );
+      await processSummary(env.DB, item.id, "fixture", run, Date.now, request);
       expect(run).toHaveBeenCalledWith(
         model,
         expect.objectContaining({
@@ -243,11 +269,38 @@ describe("realistic Feed Polling", () => {
         expect.anything(),
       );
     }
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "https://flaviocopes.com/demo-journal",
+    ]);
+    const completed = await readStream(page);
+    for (const [index, item] of articles.entries()) {
+      const row = completed.find((value) => value.title === item.title);
+      expect(row?.summary.content).toContain(
+        index === 0
+          ? "a shop can update a price"
+          : "a question to revisit tomorrow",
+      );
+      expect(row?.summary.content).toContain("AI summary");
+      expect(row?.summary.content).toContain(item.url);
+      expect(row).toEqual({
+        ...original.find((value) => value.title === item.title),
+        summary: row?.summary,
+      });
+      expect(await readStream("items/contents?i=" + item.id)).toEqual([row]);
+    }
     await save("/rules", {
       ...rules[1],
       previous: rules[1].hostname,
       enabled: false,
     });
+    const journal = original.find((value) => value.title === articles[1].title);
+    expect(journal?.summary.content).toBe(
+      "I kept forgetting what I had tried.",
+    );
+    expect(await readStream("items/contents?i=" + articles[1].id)).toEqual([
+      journal,
+    ]);
+    expect(await readStream(page)).toContainEqual(journal);
     const ctx = createExecutionContext();
     const response = await worker.fetch(
       new Request("http://localhost/app/api/feeds/" + feedId),

@@ -19,6 +19,9 @@ import { summaryModels, promptBytes } from "../shared/summary-settings";
 
 const models = new Set<string>(summaryModels);
 const tokens = optional(pipe(number(), integer(), minValue(0)));
+const usageSchema = object({
+  usage: object({ prompt_tokens: tokens, completion_tokens: tokens }),
+});
 const responseSchema = object({
   response: string(),
   tool_calls: optional(strictTuple([])),
@@ -157,8 +160,14 @@ export function prepareInference(
 export function inferenceResult(value: unknown) {
   const result = safeParse(responseSchema, value);
   if (!result.success) {
-    return null;
+    const reported = safeParse(usageSchema, value);
+    return {
+      text: null,
+      usage: reported.success ? reported.output.usage : undefined,
+    };
   }
-  const text = summaryText(result.output.response);
-  return text ? { text, usage: result.output.usage } : null;
+  return {
+    text: summaryText(result.output.response),
+    usage: result.output.usage,
+  };
 }

@@ -1,3 +1,8 @@
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import worker from "../src/index";
 import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -338,6 +343,71 @@ it("stops before reservation for disabled rules and oversized text", async () =>
     reserved_at: null,
   });
   expect(run).not.toHaveBeenCalled();
+});
+
+it("reports today's reservations separately from outcomes across UTC midnight", async () => {
+  const today = new Date().setUTCHours(0, 0, 0, 0);
+  await processSummary(
+    env.DB,
+    first,
+    "test",
+    async () => {
+      throw new Error("private error");
+    },
+    () => today - 1,
+  );
+  await processSummary(
+    env.DB,
+    first,
+    "test",
+    async () => ({
+      response: "private output",
+      usage: { prompt_tokens: 31, completion_tokens: 4, total_tokens: 35 },
+    }),
+    () => today,
+  );
+  await processSummary(
+    env.DB,
+    second,
+    "test",
+    async () => ({
+      response: "",
+      usage: { prompt_tokens: 30, completion_tokens: 0, total_tokens: 30 },
+    }),
+    () => today + 1,
+  );
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("https://reader.example.org/app/api/summaries"),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  const data = await response.json<unknown>();
+  expect(data).toMatchObject({
+    today: { used: 1, completed: 1, failed: 1, skipped: 0 },
+    rules: [{ used: 1, hostname: "article.test" }],
+    activity: [
+      {
+        itemId: second,
+        promptTokens: 30,
+        completionTokens: 0,
+        diagnostic: "Invalid AI response",
+        status: "failed",
+        time: today + 1,
+      },
+      {
+        itemId: first,
+        status: "completed",
+        time: today,
+        promptTokens: 31,
+        completionTokens: 4,
+      },
+    ],
+  });
+  expect(JSON.stringify(data)).not.toMatch(
+    /private error|private output|visible instructions/,
+  );
 });
 
 it("uses only the local fixture in development and acknowledges duplicates", async () => {

@@ -137,10 +137,13 @@ it("persists normalized rules, prevents duplicate edits, and checks both sides o
     200,
   );
   expect(await (await request("")).json()).toEqual({
+    today: { used: 0, completed: 0, failed: 0, skipped: 0 },
+    activity: [],
     settings,
     rules: [
-      edited,
+      { ...edited, used: 0 },
       {
+        used: 0,
         hostname: "flaviocopes.com",
         enabled: true,
         promptExtension: "Example.",

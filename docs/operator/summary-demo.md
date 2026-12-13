@@ -1,6 +1,6 @@
 # Try AI summaries locally
 
-Run this in a disposable checkout with dependencies installed and no existing `.cloudflare/state`. The demos create local data, including a test API Token for the Reader demo. Never load the fixtures into a shared database. All requests stay on loopback.
+Run this in a disposable checkout with dependencies installed and no existing `.cloudflare/state`. The demos create local data, including a test API Token for the Reader demo. Never load the fixtures into a shared database. All local demo requests stay on loopback.
 
 To test ingestion and both Reader endpoints together in an isolated Worker, run:
 
@@ -53,9 +53,17 @@ Use the full-article demo above with a fresh store. Omit the two SQL statements 
 Before triggering polling, open `/app/summaries`, enable summaries, set the daily limit to at least two and save. Add two enabled rules:
 
 - `blog.cloudflare.com`: Explain the customer impact with an example.
-- `flaviocopes.com`: Tell the main points as a short story.
+- `flaviocopes.com`: Give me a short narrative, not a bullet list.
 
-Trigger polling. On `/app/feeds/demo`, follow each hostname to its rule. Disable one and return to Feed detail to check its status. The local model returns fixed text. To verify the separate model inputs and the original content on subsequent Reader requests, run:
+Trigger polling. Refresh recent activity in Summaries. Expect two reservations and two completions. Check the example responses in local D1:
+
+```bash
+sqlite3 "$db" 'SELECT hostname,summary FROM item_summaries ORDER BY hostname;'
+```
+
+The full Cloudflare Item explains why a shop can update one price without clearing other cached pages. The Flavio Copes excerpt omits the journal habit. Its fixture page supplies the detail about writing a question for tomorrow. The local responses are scripted, not evidence of model quality.
+
+On `/app/feeds/demo`, follow each hostname to its rule. Disable one and return to Feed detail to check its status. The one-Item demo above and the HTTP 403 demo below exercise skipped and failed outcomes. Verify the separate model inputs, both GReader endpoints and unchanged read and starred state with:
 
 ```sh
 pnpm test:development test/realistic-feed-polling.test.ts -t 'multi-domain|switches both'
@@ -134,3 +142,12 @@ read_both
 ```
 
 Both endpoints should return the original content again with the same Item IDs.
+
+## Live gateway smoke test (separate approval required)
+
+Do not run this in CI or against the local demo. Get approval for the environment, public article, gateway, model and potential charges first. Use an isolated, already configured non-production Worker with the Queue and migrations in place. Stop if a deployment or provisioning is required.
+
+1. Confirm the gateway ID, spending controls and disabled prompt logging. Start with summaries off, no pending jobs, no usage today and no other enabled rules.
+2. Select the approved model, set the daily limit to one and enable only the approved hostname. Enable summaries and poll a controlled Feed containing one new public full-body Item. Retries can incur additional charges.
+3. Refresh Summaries. Check for one reservation, a completion, the intended model and token counts if reported. Confirm the request in gateway metrics. Compare the summary with the article and prompt. Verify both Reader endpoints show the labeled text and original link.
+4. Disable summaries immediately, including on failure. Verify that Reader serves the original again. Restore the previous configuration and record the outcome without prompts, article bodies or credentials. Do not retry without approval.

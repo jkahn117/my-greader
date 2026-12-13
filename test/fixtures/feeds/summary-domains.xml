@@ -11,7 +11,7 @@
     <item>
       <title>Writing a journal</title>
       <link>https://flaviocopes.com/demo-journal</link>
-      <content:encoded><![CDATA[<p>I kept forgetting what I had tried. Now I end each day by writing down one thing I learned and one question to revisit tomorrow.</p>]]></content:encoded>
+      <description>I kept forgetting what I had tried.</description>
     </item>
   </channel>
 </rss>

@@ -20,13 +20,15 @@ The main runtime components are:
 - `subscriptions` records each User's relationship to a Feed, including custom title and Folder.
 - `items` stores shared Item content. `item_state` stores each User's read and starred state.
 - `summary_settings` defaults to off. During ingestion, the same D1 batch records a pending `item_summaries` row only for Items first inserted by that attempt whose normalized article hostname matches an enabled `summary_rules` row. The Feed hostname plays no part. Deleting an Item cascades to its summary.
-- Both GReader content queries check the current switches and return escaped, labeled text and the original link only for a valid completion. All other cases use `items.content`. The [local summary demo](operator/summary-demo.md) uses the same queue consumer with a fixed response.
+- Both GReader content queries check the current switches and return escaped, labeled text and the original link only for a valid completion. All other cases use `items.content`. The [local summary demo](operator/summary-demo.md) uses the same queue consumer with scripted responses.
 - `api_tokens` stores hashes and lifecycle metadata, never raw API Tokens.
 - `cycle_runs` and `feed_poll_attempts` record polling progress and outcomes for the dashboard and troubleshooting.
 
 The schema is defined in `src/db/schema.ts`; ordered migrations are in `drizzle/`. Migrations preserve existing Item IDs, Subscriptions, Item State, and API Token data. Legacy Feed history that cannot be determined precisely remains unknown rather than being inferred from timestamps.
 
 ## Summary processing
+
+The dashboard counts UTC reservations by `reserved_at` and terminal outcomes by `completed_at`. A failed retrieval has no reservation. A retry can finish today against yesterday’s reservation. The 20 most recent jobs show completion time, falling back to reservation or creation time. Counts and activity reflect retained Items, not a billing ledger.
 
 The Summaries dashboard reads settings and rules from `/app/api/summaries`. Writes require a same-origin JSON POST and a valid Access session. D1 checks the combined prompt size at write time. Editing a hostname changes the rule, not the hostname on existing summaries. Feed detail matches current rules against the 50 most recently ingested Items, regardless of when the rules were created.
 

@@ -120,7 +120,11 @@ function Settings({ settings }: { settings: SummarySettings }) {
   );
 }
 
-function RuleEditor({ rule }: { rule?: SummaryRule }) {
+function RuleEditor({
+  rule,
+}: {
+  rule?: SummaryConfiguration["rules"][number];
+}) {
   const [editing, setEditing] = useState(false);
   const { pending, message, save } = useSave();
   if (!editing) {
@@ -130,6 +134,7 @@ function RuleEditor({ rule }: { rule?: SummaryRule }) {
         <Badge variant={rule.enabled ? "default" : "secondary"}>
           {rule.enabled ? "Enabled" : "Disabled"}
         </Badge>
+        <span className="text-muted-foreground">{rule.used} used today</span>
         <Button
           className="ml-auto"
           variant="outline"
@@ -201,10 +206,90 @@ function RuleEditor({ rule }: { rule?: SummaryRule }) {
   );
 }
 
+function RecentActivity({ activity }: Pick<SummaryConfiguration, "activity">) {
+  const router = useRouter();
+  return (
+    <Card>
+      <CardContent className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">Recent activity</h2>
+          <Button variant="outline" onClick={() => void router.invalidate()}>
+            Refresh
+          </Button>
+        </div>
+        {!activity.length && <p>No summary jobs yet.</p>}
+        <ul className="divide-y">
+          {activity.map((job) => (
+            <li key={job.itemId} className="space-y-1 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    job.status === "failed"
+                      ? "destructive"
+                      : job.status === "completed"
+                        ? "default"
+                        : "secondary"
+                  }
+                >
+                  {job.status}
+                </Badge>
+                <span className="min-w-0 break-words font-medium">
+                  {job.title || "Untitled Item"}
+                </span>
+                <time
+                  className="ml-auto text-xs text-muted-foreground"
+                  dateTime={new Date(job.time).toISOString()}
+                >
+                  {new Date(job.time)
+                    .toISOString()
+                    .slice(0, 16)
+                    .replace("T", " ")}{" "}
+                  UTC
+                </time>
+              </div>
+              <p className="break-all text-xs text-muted-foreground">
+                {job.hostname} · {job.model ?? "No inference attempted"}
+                {job.promptTokens !== null && (
+                  <> · {job.promptTokens} input tokens</>
+                )}
+                {job.completionTokens !== null && (
+                  <> · {job.completionTokens} output tokens</>
+                )}
+              </p>
+              {job.diagnostic && (
+                <p className="break-words">{job.diagnostic}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function SummariesPage({ data }: { data: SummaryConfiguration }) {
+  const { today } = data;
   return (
     <div className="space-y-5 text-sm">
       <h1 className="text-2xl font-semibold">Summaries</h1>
+      <Card>
+        <CardContent className="space-y-3">
+          <h2 className="text-lg font-semibold">Today (UTC)</h2>
+          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 tabular-nums">
+            <strong className="text-xl">
+              {today.used} of {data.settings.dailyLimit} used
+            </strong>
+            <span>{today.completed} completed</span>
+            <span>{today.failed} failed</span>
+            <span>{today.skipped} skipped</span>
+          </div>
+          <p className="text-muted-foreground">
+            Usage counts Items reserved for inference today, including failed
+            calls. Outcomes count jobs that finished today, even if reserved
+            earlier.
+          </p>
+        </CardContent>
+      </Card>
       <p>
         Only new Items qualify. Disabling summaries restores original content on
         the next Reader request. Changing prompts won’t regenerate past
@@ -236,6 +321,7 @@ export function SummariesPage({ data }: { data: SummaryConfiguration }) {
           ))}
         </CardContent>
       </Card>
+      <RecentActivity activity={data.activity} />
     </div>
   );
 }

@@ -1,6 +1,29 @@
 import { expect, test } from "@playwright/test";
 import { seed } from "./seed";
 
+test("reports attempted usage separately from outcomes and shows diagnostics", async ({
+  page,
+}) => {
+  seed("seed-feeds.sql");
+  seed("seed-summaries.sql");
+  await page.goto("/app/summaries");
+  for (const label of [
+    "Today (UTC)",
+    "1 of 1 used",
+    "1 completed",
+    "1 failed",
+    "1 skipped",
+    "First Article",
+    "Article HTTP 403",
+    "Daily limit reached or summary settings changed",
+  ]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(
+    page.getByText(/31 input tokens.*4 output tokens/),
+  ).toBeVisible();
+});
+
 test("configure summaries and follow an exact rule from Feed detail", async ({
   page,
 }) => {
