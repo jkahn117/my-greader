@@ -211,6 +211,11 @@ test("saves defaults and validates, cancels, and edits exact-hostname rules", as
   await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
   await edit.press("Enter");
   await expect(extension).toHaveValue("Keep quoted figures.");
+  await hostname.fill("Other.Example.com.");
+  await saveRule.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Edit other.example.com" }),
+  ).toBeFocused();
 });
 
 test("warns about unavailable models and blocks saving without a model", async ({

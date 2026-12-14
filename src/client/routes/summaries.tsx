@@ -249,7 +249,7 @@ function RuleEditor({
   onSaved,
 }: {
   rule?: SummaryConfiguration["rules"][number];
-  onSaved: () => void;
+  onSaved: (renamed?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -257,6 +257,7 @@ function RuleEditor({
   const trigger = (
     <Button
       ref={triggerRef}
+      id={rule ? `edit:${rule.hostname}` : undefined}
       size="sm"
       type="button"
       variant={rule ? "link" : "outline"}
@@ -325,15 +326,18 @@ function RuleEditor({
           onSubmit={(event) => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
+            const hostname = String(data.get("hostname"));
             void save({
               previous: rule?.hostname ?? null,
-              hostname: String(data.get("hostname")),
+              hostname,
               enabled: data.has("enabled"),
               promptExtension: String(data.get("extension")),
             }).then((ok) => {
               if (ok) {
-                onSaved();
                 close();
+                onSaved(
+                  rule && rule.hostname !== hostname ? hostname : undefined,
+                );
               }
             });
           }}
@@ -392,7 +396,15 @@ function RuleEditor({
 /** Keep each rule keyed by hostname so Feed detail links still land at their rule. */
 function DomainRules({ rules }: Pick<SummaryConfiguration, "rules">) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const onSaved = () => setFeedback({ type: "success", text: "Rule saved." });
+  /** A rename replaces the old editor. Focus the saved row after the loader refreshes. */
+  function onSaved(hostname?: string) {
+    setFeedback({ type: "success", text: "Rule saved." });
+    if (!hostname) {
+      return;
+    }
+    const saved = hostname.trim().toLowerCase().replace(/\.$/, "");
+    document.getElementById(`edit:${saved}`)?.focus();
+  }
   return (
     <section
       aria-labelledby="summary-rules"

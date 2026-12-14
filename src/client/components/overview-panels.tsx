@@ -28,6 +28,13 @@ function ReadingChart({
   timezone: string;
 }) {
   const { daily, windowDays } = reading;
+  const lastDate = daily.at(-1)?.date;
+  const partialDay = lastDate
+    ? new Date(`${lastDate}T12:00:00`).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      })
+    : null;
   const max = Math.max(1, ...daily.map((day) => day.count));
 
   return (
@@ -36,8 +43,8 @@ function ReadingChart({
         aria-label="Items marked read per day"
         className="mt-4 grid h-36 grid-cols-7 items-end text-center text-xs font-medium text-muted-foreground"
       >
-        {daily.map(({ date, count }, index) => {
-          const today = index === daily.length - 1;
+        {daily.map(({ date, count }) => {
+          const partial = date === lastDate;
           const weekday = new Date(`${date}T12:00:00`).toLocaleDateString(
             "en-US",
             { weekday: "short" },
@@ -45,16 +52,16 @@ function ReadingChart({
           return (
             <li key={date} className="flex flex-col-reverse items-center gap-1">
               <time dateTime={date} title={date}>
-                <span aria-hidden="true">{today ? "Today" : weekday}</span>
+                <span aria-hidden="true">{weekday}</span>
                 <span className="sr-only">
                   {date}
-                  {today && ", partial"}:{" "}
+                  {partial && ", partial"}:{" "}
                 </span>
               </time>
               <span
                 aria-hidden="true"
                 className={
-                  today
+                  partial
                     ? "w-6 rounded-t bg-[repeating-linear-gradient(-45deg,var(--color-reading)_0_3px,transparent_3px_5px)] opacity-60 sm:w-8"
                     : "w-6 rounded-t bg-linear-to-b from-reading/80 to-reading sm:w-8"
                 }
@@ -66,8 +73,8 @@ function ReadingChart({
         })}
       </ol>
       <figcaption className="mt-3 text-supporting text-muted-foreground">
-        Read marks synced over {windowDays} calendar days in {timezone} · Today
-        is partial
+        Read marks synced over {windowDays} calendar days in {timezone}
+        {partialDay && ` · ${partialDay} is partial`}
       </figcaption>
     </figure>
   );

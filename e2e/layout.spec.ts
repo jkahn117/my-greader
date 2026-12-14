@@ -111,7 +111,10 @@ for (const { name, width, height } of [
     ).toBe(width);
     await page.screenshot({ path: testInfo.outputPath("feeds.png") });
 
+    await page.getByRole("link", { name: "Alpha News" }).click();
+    await expect(page).toHaveURL(/\/app\/feeds\/e2e-feed-active$/);
     await settings.click();
+    await expect(feeds).toHaveAttribute("aria-current", "page");
     await menu.getByRole("menuitem", { name: "Summaries" }).click();
     await expect(page).toHaveURL(/\/app\/summaries$/);
     await expect(

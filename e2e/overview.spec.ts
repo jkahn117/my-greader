@@ -386,6 +386,8 @@ test.describe("local landscape and date", () => {
       await expect(daily.getByRole("listitem").last()).toContainText(
         "2026-05-14, partial: 27",
       );
+      await expect(daily.getByText("Today")).toHaveCount(0);
+      await expect(daily.getByText(/May 14 is partial/)).toBeVisible();
       await page.clock.setSystemTime("2026-05-15T12:00:00-07:00");
       await page.evaluate(() =>
         document.dispatchEvent(new Event("visibilitychange")),

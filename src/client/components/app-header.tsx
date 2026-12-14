@@ -100,7 +100,7 @@ export function AppHeader() {
                   >
                     <Link
                       to={to}
-                      activeOptions={{ exact: true }}
+                      activeOptions={{ exact: to !== "/feeds" }}
                       aria-label={label}
                       aria-describedby={id}
                     >
