@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { Plus } from "lucide-react";
 import type {
   ApiTokenSummary,
   GenerateTokenResponse,
@@ -9,20 +9,9 @@ import type {
 } from "../../shared/dashboard-api";
 import { ApiError, apiDelete, apiPost } from "../lib/api";
 import { formatTime } from "../lib/time";
-import { PageHeading } from "../components/page-headings";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../components/ui/card";
+import { PageHeading, SectionHeading } from "../components/page-headings";
+import { StatusText } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "../components/ui/collapsible";
 import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
 import {
@@ -37,13 +26,14 @@ import {
 export function AccessPending() {
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-80 max-w-full" />
+      <PageHeading title="Access" />
+      <p role="status" className="sr-only">
+        Loading API Tokens…
+      </p>
+      <div aria-hidden="true" className="space-y-3">
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-12 w-full" />
       </div>
-      <Skeleton className="h-56 w-full" />
-      <Skeleton className="h-12 w-full" />
     </div>
   );
 }
@@ -54,18 +44,16 @@ export function AccessError({ status }: { status?: number }) {
   return (
     <div className="space-y-6">
       <PageHeading title="Access" />
-      <Card>
-        <CardContent className="py-10 text-center">
-          <p className="text-sm font-medium text-destructive">
-            {unauthorized ? "Not authorized" : "Failed to load API Tokens"}
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {unauthorized
-              ? "Your session may have expired — try reloading the page."
-              : "Try reloading the page."}
-          </p>
-        </CardContent>
-      </Card>
+      <div role="alert" className="border-t py-6">
+        <p className="text-sm font-medium text-destructive">
+          {unauthorized ? "Not authorized" : "Failed to load API Tokens"}
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {unauthorized
+            ? "Your session may have expired. Try reloading the page."
+            : "Try reloading the page."}
+        </p>
+      </div>
     </div>
   );
 }
@@ -83,51 +71,39 @@ function lastUsedLabel(lastUsedAt: number | null, resolutionMinutes: number) {
   return formatTime(lastUsedAt);
 }
 
-/**
- * Secondary, collapsed-by-default connection settings for Current and other
- * FreshRSS-mode GReader clients. Opens by default until a token exists, when
- * the User is most likely setting up a client.
- */
+/** Current and other compatible readers use the same connection settings. */
 function ConnectionInstructions({
-  data,
-  defaultOpen,
-}: {
-  data: TokensResponse;
-  defaultOpen: boolean;
-}) {
-  const rows: Array<[string, string, boolean]> = [
-    ["Sync type", data.connection.mode, true],
-    ["Server URL", data.connection.serverUrl, true],
-    ["Username", data.connection.username, true],
-    ["Password", "An API Token created above", false],
+  connection,
+}: Pick<TokensResponse, "connection">) {
+  const rows = [
+    ["Sync type", connection.mode],
+    ["Server URL", connection.serverUrl],
+    ["Username", connection.username],
+    ["Password", "Use the API Token for this device."],
   ];
 
   return (
-    <Collapsible defaultOpen={defaultOpen}>
-      <Card className="gap-0 border-border py-0">
-        <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-lg px-6 py-4 text-left text-sm font-medium text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <ChevronRight
-            aria-hidden="true"
-            className="size-4 transition-transform group-data-[state=open]:rotate-90"
-          />
-          Current connection instructions
-        </CollapsibleTrigger>
-        <CollapsibleContent className="space-y-3 px-6 pb-5">
-          <p className="text-sm text-muted-foreground">
-            In Current choose Settings → Sync → {data.connection.mode}. Other
-            Google Reader–compatible clients use the same settings.
-          </p>
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-            {rows.map(([label, value, mono]) => (
-              <div key={label} className="contents">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className={mono ? "break-all font-mono" : ""}>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </CollapsibleContent>
-      </Card>
-    </Collapsible>
+    <section
+      aria-labelledby="connect-current"
+      className="space-y-2 border-t pt-5"
+    >
+      <SectionHeading id="connect-current" title="Connect Current" />
+      <p className="text-supporting text-muted-foreground">
+        In Current, choose Settings → Sync → {connection.mode}. Other compatible
+        readers use the same settings.
+      </p>
+      <dl className="divide-y border-t text-sm">
+        {rows.map(([label, value]) => (
+          <div
+            key={label}
+            className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3"
+          >
+            <dt className="text-supporting text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 font-medium wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -153,6 +129,7 @@ function TokenResult({
     copyRef.current?.focus();
   }, []);
 
+  /** Select the raw token for manual copy if the clipboard is unavailable. */
   async function copy() {
     try {
       await navigator.clipboard.writeText(rawToken);
@@ -177,7 +154,7 @@ function TokenResult({
       className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4"
     >
       <p className="text-sm font-medium">
-        Copy this API Token now — it will not be shown again.
+        Copy this API Token now. It will not be shown again.
       </p>
       <code
         ref={codeRef}
@@ -209,7 +186,7 @@ function TokenResult({
         <span role="status" className="text-sm text-muted-foreground">
           {copyState === "copied" && "Token copied to clipboard."}
           {copyState === "failed" &&
-            "Copy failed — the token is selected; copy it manually."}
+            "Copy failed. The token is selected so you can copy it manually."}
         </span>
       </div>
     </section>
@@ -233,6 +210,7 @@ function CreateTokenForm({
     inputRef.current?.focus();
   }, []);
 
+  /** Send the name to the API and hand off the one-time token to the page. */
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -334,6 +312,7 @@ function TokenRow({
     }
   }, [confirming]);
 
+  /** Revoke the named token only after the user confirms. */
   async function revoke() {
     setBusy(true);
 
@@ -357,31 +336,27 @@ function TokenRow({
   const revoked = token.revokedAt !== null && token.revokedAt !== undefined;
 
   return (
-    <TableRow className="border-border hover:bg-transparent">
-      <TableCell
-        className={`px-3 py-3 font-medium ${revoked ? "text-muted-foreground" : ""}`}
-      >
-        {token.name}
-      </TableCell>
-      <TableCell className="px-3 py-3 text-muted-foreground">
+    <TableRow>
+      <TableCell className="font-semibold">{token.name}</TableCell>
+      <TableCell mobileLabel="Last observed use">
         {lastUsedLabel(token.lastUsedAt, resolutionMinutes)}
       </TableCell>
-      <TableCell className="px-3 py-3">
+      <TableCell>
+        <StatusText>{revoked ? "Revoked" : "Active"}</StatusText>
         {revoked && (
-          <span className="text-muted-foreground">
-            Revoked
-            <span className="sr-only sm:not-sr-only">
-              {" "}
-              · {formatTime(token.revokedAt)}
-            </span>
-          </span>
+          <p className="text-supporting text-muted-foreground">
+            {formatTime(token.revokedAt)}
+          </p>
         )}
+      </TableCell>
+      <TableCell className={confirming ? "max-md:col-span-2" : undefined}>
+        {revoked && <span className="sr-only">No action</span>}
         {!revoked && !confirming && (
           <Button
             ref={revokeRef}
             size="sm"
             variant="outline"
-            className="border-input"
+            className="border-input text-destructive hover:text-destructive"
             aria-label={`Revoke ${token.name}`}
             onClick={() => setConfirming(true)}
           >
@@ -394,7 +369,7 @@ function TokenRow({
             aria-label={`Confirm revoking ${token.name}`}
             className="flex flex-wrap items-center gap-2"
           >
-            <span className="basis-full text-xs text-muted-foreground">
+            <span className="basis-full text-supporting text-muted-foreground">
               Revoke “{token.name}”? Clients using it lose access.
             </span>
             <Button
@@ -413,9 +388,8 @@ function TokenRow({
               variant="ghost"
               disabled={busy}
               onClick={() => {
+                restoreFocusOnClose.current = true;
                 setConfirming(false);
-                // the Revoke button remounts after this render
-                setTimeout(() => revokeRef.current?.focus());
               }}
             >
               Cancel
@@ -436,16 +410,16 @@ export function AccessPage({ data }: { data: TokensResponse }) {
   const [creating, setCreating] = useState(false);
   const [rawToken, setRawToken] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const createRef = useRef<HTMLButtonElement>(null);
 
+  /** Announce the result and return focus to the list when the action disappears. */
   function handleRevoked(token: ApiTokenSummary, error?: string) {
     setNotice(error ?? `Revoked “${token.name}”.`);
 
     if (!error) {
       void router.invalidate();
-      // the row's controls disappear; keep focus within the list
-      headingRef.current?.focus();
+      listRef.current?.focus();
     }
   }
 
@@ -464,98 +438,89 @@ export function AccessPage({ data }: { data: TokensResponse }) {
             }}
             aria-expanded={creating}
           >
+            <Plus />
             Create API Token
           </Button>
         }
       />
 
-      <Card className="gap-4 border-border">
-        <CardHeader>
-          <CardTitle>
-            <h2 ref={headingRef} tabIndex={-1} className="outline-none">
-              API Tokens
-            </h2>
-          </CardTitle>
-          <CardDescription>
-            Each GReader client signs in with its own named token.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {creating && (
-            <CreateTokenForm
-              onCreated={(raw) => {
-                setCreating(false);
-                setRawToken(raw);
-                void router.invalidate();
-              }}
-              onCancel={() => {
-                setCreating(false);
-                createRef.current?.focus();
-              }}
-            />
-          )}
-          {rawToken && (
-            <TokenResult
-              key={rawToken}
-              rawToken={rawToken}
-              onDone={() => {
-                setRawToken(null);
-                createRef.current?.focus();
-              }}
-            />
-          )}
-          {notice && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {notice}
+      <section
+        ref={listRef}
+        tabIndex={-1}
+        aria-labelledby="api-tokens"
+        className="space-y-3 rounded-sm outline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <SectionHeading id="api-tokens" title="API Tokens" />
+        {creating && (
+          <CreateTokenForm
+            onCreated={(raw) => {
+              setCreating(false);
+              setRawToken(raw);
+              void router.invalidate();
+            }}
+            onCancel={() => {
+              setCreating(false);
+              createRef.current?.focus();
+            }}
+          />
+        )}
+        {rawToken && (
+          <TokenResult
+            key={rawToken}
+            rawToken={rawToken}
+            onDone={() => {
+              setRawToken(null);
+              createRef.current?.focus();
+            }}
+          />
+        )}
+        {notice && (
+          <p
+            role="status"
+            className="text-sm wrap-anywhere text-muted-foreground"
+          >
+            {notice}
+          </p>
+        )}
+        {data.tokens.length === 0 ? (
+          <div className="border-t py-6">
+            <p className="text-sm font-medium">No API Tokens yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Create one to connect Current or another GReader client.
             </p>
-          )}
-          {data.tokens.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border py-8 text-center">
-              <p className="text-sm font-medium">No API Tokens yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Create one to connect Current or another GReader client.
-              </p>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader className="bg-muted [&_tr]:border-0">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="h-8 w-[40%] rounded-l-md px-3 text-xs">
-                    API Token
-                  </TableHead>
-                  <TableHead className="h-8 w-[25%] px-3 text-xs">
-                    Last observed use
-                  </TableHead>
-                  <TableHead className="h-8 rounded-r-md px-3 text-xs">
-                    State / action
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.tokens.map((t) => (
-                  <TokenRow
-                    key={t.id}
-                    token={t}
-                    resolutionMinutes={data.lastUsedResolutionMinutes}
-                    onRevoked={handleRevoked}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          )}
-          <div className="space-y-1 text-xs text-muted-foreground">
-            <p>
-              Last use updates at most hourly. It is not a connection indicator.
-            </p>
-            <p>Raw API Tokens appear only at creation.</p>
           </div>
-        </CardContent>
-      </Card>
+        ) : (
+          <Table variant="responsive" aria-labelledby="api-tokens">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[35%]">Token name</TableHead>
+                <TableHead className="w-[25%]">Last observed use</TableHead>
+                <TableHead className="w-[18%]">State</TableHead>
+                <TableHead>Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.tokens.map((t) => (
+                <TokenRow
+                  key={t.id}
+                  token={t}
+                  resolutionMinutes={data.lastUsedResolutionMinutes}
+                  onRevoked={handleRevoked}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        <div className="space-y-1 text-supporting text-muted-foreground">
+          <p>
+            Last use updates at most once an hour. It does not show whether a
+            client is connected.
+          </p>
+          <p>Raw API Tokens appear only at creation.</p>
+        </div>
+      </section>
 
-      <ConnectionInstructions
-        data={data}
-        defaultOpen={data.tokens.length === 0}
-      />
+      <ConnectionInstructions connection={data.connection} />
     </div>
   );
 }

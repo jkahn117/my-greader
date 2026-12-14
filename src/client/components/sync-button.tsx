@@ -16,7 +16,11 @@ import {
  * "Sync now ⌄" — normal sync is the single primary action; forced sync is a
  * deliberately secondary menu item so it is never triggered accidentally.
  */
-export function SyncButton() {
+export function SyncButton({
+  variant = "default",
+}: {
+  variant?: "default" | "outline";
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -47,7 +51,7 @@ export function SyncButton() {
     <div className="flex flex-col items-end gap-1">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button disabled={busy}>
+          <Button variant={variant} disabled={busy}>
             <RefreshCw className={busy ? "animate-spin" : ""} />
             Sync now
             <ChevronDown />

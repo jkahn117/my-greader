@@ -1,7 +1,8 @@
 /** @jsxImportSource react */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentProps } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
-import { ChevronRight, Search, Upload } from "lucide-react";
+import { Search, Upload } from "lucide-react";
 import type {
   FeedsResponse,
   FeedListItem,
@@ -11,8 +12,7 @@ import { ApiError, apiPostForm } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { SyncButton } from "../components/sync-button";
 import { PageHeading } from "../components/page-headings";
-import { Card, CardContent, CardHeader } from "../components/ui/card";
-import { Badge } from "../components/ui/badge";
+import { StatusText } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
@@ -39,20 +39,17 @@ type DisplayStatus =
   | "healthy"
   | "paused";
 
-const PILL: Record<
+const STATUSES: Record<
   DisplayStatus,
-  {
-    label: string;
-    variant: "warning" | "destructive" | "outline" | "secondary";
-  }
+  { label: string; tone?: ComponentProps<typeof StatusText>["tone"] }
 > = {
-  failing: { label: "Failing", variant: "destructive" },
-  auto_deactivated: { label: "Auto-deactivated", variant: "destructive" },
-  legacy_deactivated: { label: "Deactivated", variant: "destructive" },
-  rate_limited: { label: "Rate limited", variant: "warning" },
-  new: { label: "New", variant: "outline" },
-  healthy: { label: "Healthy", variant: "secondary" },
-  paused: { label: "Paused", variant: "outline" },
+  failing: { label: "Failing", tone: "destructive" },
+  auto_deactivated: { label: "Auto-deactivated", tone: "destructive" },
+  legacy_deactivated: { label: "Deactivated", tone: "destructive" },
+  rate_limited: { label: "Rate limited", tone: "warning" },
+  new: { label: "New" },
+  healthy: { label: "Healthy" },
+  paused: { label: "Paused" },
 };
 
 /** Severity rank — deteriorating Feeds sort first, deliberate pauses last. */
@@ -171,18 +168,15 @@ function evidence(f: FeedListItem, s: DisplayStatus): Array<string> {
 export function FeedsPending() {
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
-        <Skeleton className="h-4 w-16" />
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-96 max-w-full" />
+      <PageHeading title="Feeds" />
+      <p role="status" className="sr-only">
+        Loading subscriptions…
+      </p>
+      <div aria-hidden="true" className="space-y-3">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-10 w-full" />
+        ))}
       </div>
-      <Card>
-        <CardContent className="space-y-3 py-6">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-10 w-full" />
-          ))}
-        </CardContent>
-      </Card>
     </div>
   );
 }
@@ -191,26 +185,23 @@ export function FeedsError({ status }: { status?: number }) {
   const unauthorized = status === 401 || status === 403;
 
   return (
-    <Card>
-      <CardContent className="py-10 text-center">
+    <div className="space-y-6">
+      <PageHeading title="Feeds" />
+      <div role="alert" className="border-t py-6">
         <p className="text-sm font-medium text-destructive">
           {unauthorized ? "Not authorized" : "Failed to load feeds"}
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
           {unauthorized
-            ? "Your session may have expired — try reloading the page."
+            ? "Your session may have expired. Try reloading the page."
             : "The subscription list could not be loaded."}
         </p>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
-/**
- * OPML import control: a hidden file input driven by an outline button so
- * the header keeps a single primary action (Sync now). Choosing a file
- * imports immediately and refreshes the listing.
- */
+/** Choosing an OPML file imports it immediately and refreshes the listing. */
 function ImportOpml() {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -218,6 +209,13 @@ function ImportOpml() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!busy && notice) {
+      buttonRef.current?.focus();
+    }
+  }, [busy, notice]);
+
+  /** Submit the chosen file and refresh the Subscription list on success. */
   async function importFile(file: File) {
     setBusy(true);
     setNotice(null);
@@ -248,12 +246,11 @@ function ImportOpml() {
       }
 
       setBusy(false);
-      buttonRef.current?.focus();
     }
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex min-w-0 flex-col items-start gap-1">
       <input
         ref={fileRef}
         type="file"
@@ -271,7 +268,6 @@ function ImportOpml() {
       />
       <Button
         ref={buttonRef}
-        variant="outline"
         disabled={busy}
         onClick={() => fileRef.current?.click()}
       >
@@ -279,7 +275,10 @@ function ImportOpml() {
         {busy ? "Importing…" : "Import OPML"}
       </Button>
       {notice && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p
+          role="status"
+          className="text-supporting wrap-anywhere text-muted-foreground"
+        >
           {notice}
         </p>
       )}
@@ -332,7 +331,7 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
   const filtering = query !== "" || status !== "" || folder !== "";
 
   const selectClass =
-    "h-9 rounded-md border border-input bg-card px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+    "h-9 w-full min-w-0 rounded-md border border-input bg-card px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
   return (
     <div className="space-y-6">
@@ -340,24 +339,30 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
         title="Feeds"
         description={
           <p>
-            {data.feeds.length} Feed{data.feeds.length === 1 ? "" : "s"} ·{" "}
-            {attention} need{attention === 1 ? "s" : ""} attention
-            {paused > 0 ? ` · ${paused} manually paused` : ""}. Problems sort
-            first. Open a Feed for its check history.
+            {data.feeds.length} subscription{data.feeds.length === 1 ? "" : "s"}{" "}
+            · {attention} need{attention === 1 ? "s" : ""} attention
+            {paused > 0 ? ` · ${paused} manually paused` : ""}
           </p>
         }
         action={
           <div className="flex flex-wrap items-start gap-2">
             <ImportOpml />
-            <SyncButton />
+            <SyncButton variant="outline" />
           </div>
         }
       />
 
-      <Card className="gap-0 py-0">
-        <CardHeader className="flex flex-col gap-2 border-b py-4 sm:flex-row [.border-b]:pb-4 sm:flex-wrap sm:items-center">
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <div className="space-y-2">
+        <div
+          role="search"
+          aria-label="Subscriptions"
+          className="grid grid-cols-2 gap-2 md:grid-cols-[2fr_1fr_1fr]"
+        >
+          <div className="relative col-span-2 min-w-0 md:col-span-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            />
             <Input
               type="search"
               placeholder="Search title or URL…"
@@ -367,173 +372,124 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
               className="bg-card pl-8"
             />
           </div>
-          <div className="flex gap-2">
-            <select
-              aria-label="Filter by status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className={selectClass}
-            >
-              {STATUS_OPTIONS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter by folder"
-              value={folder}
-              onChange={(e) => setFolder(e.target.value)}
-              className={selectClass}
-            >
-              <option value="">All folders</option>
-              {data.folders.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p className="text-xs text-muted-foreground sm:ml-auto">
+          <select
+            aria-label="Filter by status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className={selectClass}
+          >
+            {STATUS_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by folder"
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            className={selectClass}
+          >
+            <option value="">All folders</option>
+            {data.folders.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
+        {filtering && (
+          <p className="text-supporting text-muted-foreground">
             Showing {filtered.length} of {data.feeds.length}
           </p>
-        </CardHeader>
-        <CardContent className="px-0">
-          {data.feeds.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-sm font-medium">No subscriptions yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Import an OPML file or subscribe from your reader to get
-                started.
-              </p>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-sm font-medium">
-                No subscriptions match the current filters
-              </p>
-              {filtering && (
-                <Button
-                  variant="link"
-                  size="sm"
-                  onClick={() => {
-                    setQuery("");
-                    setStatus("");
-                    setFolder("");
-                  }}
-                >
-                  Clear filters
-                </Button>
-              )}
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-6">Feed</TableHead>
-                  <TableHead className="hidden md:table-cell">Status</TableHead>
-                  <TableHead className="hidden md:table-cell">
-                    Last successful check
-                  </TableHead>
-                  <TableHead className="hidden md:table-cell">
-                    Last new Item
-                  </TableHead>
-                  <TableHead className="hidden lg:table-cell">
-                    Next eligible
-                  </TableHead>
-                  <TableHead className="hidden text-right lg:table-cell">
-                    Consecutive errors
-                  </TableHead>
-                  <TableHead className="w-8 pr-4">
-                    <span className="sr-only">Open</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map(({ feed: f, status: s }) => {
-                  const pill = PILL[s];
-                  const lines = evidence(f, s);
-                  const domain = feedDomain(f.feedUrl);
+        )}
+      </div>
 
-                  return (
-                    <TableRow key={f.subscriptionId}>
-                      <TableCell className="max-w-0 py-3 pl-6 md:w-[38%]">
-                        <Link
-                          to="/feeds/$feedId"
-                          params={{ feedId: f.feedId }}
-                          id={`feed-title-${f.subscriptionId}`}
-                          className="block truncate font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:text-primary"
-                        >
-                          {f.title ?? domain}
-                        </Link>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {domain}
-                        </p>
-                        {f.folder && (
-                          <Badge variant="secondary" className="mt-1">
-                            {f.folder}
-                          </Badge>
-                        )}
-                        <Badge
-                          variant={pill.variant}
-                          className="my-1 md:hidden"
-                        >
-                          {pill.label}
-                        </Badge>
-                        {lines.length > 0 && (
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {lines.join(" · ")}
-                          </p>
-                        )}
-                        <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs whitespace-nowrap text-muted-foreground md:hidden">
-                          <dt>Last success</dt>
-                          <dd>{historyTime(f.lastSuccessfulAt)}</dd>
-                          <dt>Last new Item</dt>
-                          <dd>{historyTime(f.lastNewItemAt)}</dd>
-                          <dt>Next eligible</dt>
-                          <dd>{nextEligibility(f)}</dd>
-                          {f.consecutiveErrors > 0 && (
-                            <>
-                              <dt>Consecutive errors</dt>
-                              <dd>{f.consecutiveErrors}</dd>
-                            </>
-                          )}
-                        </dl>
-                      </TableCell>
-                      <TableCell className="hidden md:table-cell">
-                        <Badge variant={pill.variant}>{pill.label}</Badge>
-                      </TableCell>
-                      <TableCell className="hidden whitespace-nowrap md:table-cell">
-                        {historyTime(f.lastSuccessfulAt)}
-                      </TableCell>
-                      <TableCell className="hidden whitespace-nowrap md:table-cell">
-                        {historyTime(f.lastNewItemAt)}
-                      </TableCell>
-                      <TableCell className="hidden whitespace-nowrap lg:table-cell">
-                        {nextEligibility(f)}
-                      </TableCell>
-                      <TableCell className="hidden text-right tabular-nums lg:table-cell">
-                        {f.consecutiveErrors || "—"}
-                      </TableCell>
-                      <TableCell className="pr-4">
-                        <Link
-                          to="/feeds/$feedId"
-                          params={{ feedId: f.feedId }}
-                          aria-label="Open Feed details"
-                          aria-describedby={`feed-title-${f.subscriptionId}`}
-                          className="flex size-8 items-center justify-center rounded-md text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <ChevronRight aria-hidden className="size-4" />
-                        </Link>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      {data.feeds.length === 0 ? (
+        <div className="border-t py-6">
+          <p className="text-sm font-medium">No subscriptions yet</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Import an OPML file or subscribe from your reader to get started.
+          </p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="border-t py-6">
+          <p className="text-sm font-medium">
+            No subscriptions match the current filters
+          </p>
+          <Button
+            variant="link"
+            size="sm"
+            className="px-0"
+            onClick={() => {
+              setQuery("");
+              setStatus("");
+              setFolder("");
+            }}
+          >
+            Clear filters
+          </Button>
+        </div>
+      ) : (
+        <Table variant="responsive" aria-label="Subscriptions">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-[32%]">Feed</TableHead>
+              <TableHead className="w-[18%]">Status</TableHead>
+              <TableHead className="w-[14%]">Last success</TableHead>
+              <TableHead className="w-[14%]">Last new Item</TableHead>
+              <TableHead className="w-[14%]">Next eligible</TableHead>
+              <TableHead className="text-right" aria-label="Consecutive errors">
+                Errors
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filtered.map(({ feed: f, status: s }) => {
+              const { label, tone } = STATUSES[s];
+              const lines = evidence(f, s);
+              const domain = feedDomain(f.feedUrl);
+
+              return (
+                <TableRow key={f.subscriptionId}>
+                  <TableCell>
+                    <Link
+                      to="/feeds/$feedId"
+                      params={{ feedId: f.feedId }}
+                      className="rounded-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    >
+                      {f.title ?? domain}
+                    </Link>
+                    <p className="mt-0.5 text-supporting text-muted-foreground">
+                      {f.folder ? `${f.folder} · ${domain}` : domain}
+                    </p>
+                    {lines.length > 0 && (
+                      <p className="mt-0.5 text-supporting text-muted-foreground">
+                        {lines.join(" · ")}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <StatusText tone={tone}>{label}</StatusText>
+                  </TableCell>
+                  <TableCell mobileLabel="Last success">
+                    {historyTime(f.lastSuccessfulAt)}
+                  </TableCell>
+                  <TableCell mobileLabel="Last new Item">
+                    {historyTime(f.lastNewItemAt)}
+                  </TableCell>
+                  <TableCell mobileLabel="Next eligible">
+                    {nextEligibility(f)}
+                  </TableCell>
+                  <TableCell mobileLabel="Errors" className="md:text-right">
+                    {f.consecutiveErrors}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
     </div>
   );
 }
