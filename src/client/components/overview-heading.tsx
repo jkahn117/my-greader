@@ -223,7 +223,7 @@ export function OverviewHeading({ cycle }: { cycle: CycleData }) {
         Overview
       </h1>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <SyncButton inverted />
+        <SyncButton inBanner />
         <span>{pollingStatus(cycle)}</span>
       </div>
     </div>

@@ -190,15 +190,15 @@ function attentionBreakdown(attention: OverviewResponse["attention"]) {
 function cycleLabel(cycle: CycleData): string {
   switch (cycle.state) {
     case "unknown":
-      return "Last recorded cycle has no lifecycle information";
+      return "Last Cycle Run has no lifecycle information";
     case "running":
-      return "A polling cycle is running now";
+      return "A Cycle Run is in progress";
     case "completed":
-      return `Last cycle completed ${formatTime(cycle.ranAt)} · ${cycle.checkedFeeds} ${cycle.checkedFeeds === 1 ? "feed" : "feeds"} checked`;
+      return `Last Cycle Run completed ${formatTime(cycle.ranAt)} · ${cycle.checkedFeeds} ${cycle.checkedFeeds === 1 ? "feed" : "feeds"} checked`;
     case "empty":
-      return `Last cycle ${formatTime(cycle.ranAt)} checked nothing`;
+      return `Last Cycle Run ${formatTime(cycle.ranAt)} checked nothing`;
     default:
-      return "No polling cycles recorded yet";
+      return "No Cycle Runs recorded yet";
   }
 }
 

@@ -16,7 +16,7 @@ import {
  * "Sync now ⌄" — normal sync is the single primary action; forced sync is a
  * deliberately secondary menu item so it is never triggered accidentally.
  */
-export function SyncButton({ inverted = false }: { inverted?: boolean }) {
+export function SyncButton({ inBanner = false }: { inBanner?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -44,14 +44,14 @@ export function SyncButton({ inverted = false }: { inverted?: boolean }) {
   }
 
   return (
-    <div className={inverted ? "contents" : "flex flex-col items-end gap-1"}>
+    <div className={inBanner ? "contents" : "flex flex-col items-end gap-1"}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             disabled={busy}
             variant="outline"
             className={
-              inverted
+              inBanner
                 ? "bg-card text-card-foreground focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-foreground"
                 : undefined
             }
@@ -74,7 +74,7 @@ export function SyncButton({ inverted = false }: { inverted?: boolean }) {
         <p
           role="status"
           className={
-            inverted ? "order-last basis-full" : "text-xs text-muted-foreground"
+            inBanner ? "order-last basis-full" : "text-xs text-muted-foreground"
           }
         >
           {message}

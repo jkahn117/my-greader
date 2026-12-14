@@ -182,7 +182,7 @@ test("presents seeded reading, Feed health, and attention data", async ({
   await expect(page.getByText("Failed", { exact: true })).toBeVisible();
   await expect(page.getByText("No recorded activity")).toBeVisible();
   await expect(
-    page.getByText(/Last cycle completed .*1 feed checked/),
+    page.getByText(/Last Cycle Run completed .*1 feed checked/),
   ).toBeVisible();
   await expect(
     page.getByText(/Analytics Engine data unavailable/),

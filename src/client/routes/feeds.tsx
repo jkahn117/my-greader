@@ -14,6 +14,7 @@ import { SyncButton } from "../components/sync-button";
 import { PageHeading } from "../components/page-headings";
 import { StatusText } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { NativeSelect } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
 import {
@@ -330,9 +331,6 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
   const paused = rows.filter((r) => r.status === "paused").length;
   const filtering = query !== "" || status !== "" || folder !== "";
 
-  const selectClass =
-    "h-9 w-full min-w-0 rounded-md border border-input bg-card px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
-
   return (
     <div className="space-y-6">
       <PageHeading
@@ -372,23 +370,23 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
               className="bg-card pl-8"
             />
           </div>
-          <select
+          <NativeSelect
             aria-label="Filter by status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className={selectClass}
+            className="bg-card text-sm"
           >
             {STATUS_OPTIONS.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
             ))}
-          </select>
-          <select
+          </NativeSelect>
+          <NativeSelect
             aria-label="Filter by folder"
             value={folder}
             onChange={(e) => setFolder(e.target.value)}
-            className={selectClass}
+            className="bg-card text-sm"
           >
             <option value="">All folders</option>
             {data.folders.map((f) => (
@@ -396,7 +394,7 @@ export function FeedsPage({ data }: { data: FeedsResponse }) {
                 {f}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         {filtering && (
           <p className="text-supporting text-muted-foreground">

@@ -32,6 +32,8 @@ function useSave() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+
+  /** Rules carry the previous hostname. Wait for fresh loader data before closing the editor. */
   async function save(
     value: SummarySettings | (SummaryRule & { previous: string | null }),
   ) {
