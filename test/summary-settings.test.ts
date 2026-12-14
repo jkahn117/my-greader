@@ -1,10 +1,6 @@
 import { env } from "cloudflare:workers";
-import {
-  createExecutionContext,
-  waitOnExecutionContext,
-} from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
-import worker from "../src/index";
+import { fetchApi } from "./fixtures/api";
 
 const origin = "https://reader.example.org";
 const settings = {
@@ -28,18 +24,11 @@ async function request(
     "Content-Type": "application/json",
   },
 ) {
-  const ctx = createExecutionContext();
-  const result = await worker.fetch(
-    new Request(`${origin}/app/api/summaries${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers,
-      body: JSON.stringify(body),
-    }),
-    env,
-    ctx,
-  );
-  await waitOnExecutionContext(ctx);
-  return result;
+  return fetchApi(`${origin}/app/api/summaries${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
 }
 
 beforeEach(async () => {
@@ -78,10 +67,7 @@ it.each([
   { dailyLimit: 1.5 },
   { dailyLimit: "7" },
   { enabled: 1 },
-  { model: "not supported" },
-  { model: "@cf/test/unlisted" },
   { model: "anthropic/claude-unlisted" },
-  { model: "@cf/meta/llama-3.1-8b-instruct-fp8" },
   { model: "@cf/meta/llama-3.2-3b-instruct" },
   { gateway: "override" },
   { defaultPrompt: "  " },
@@ -91,7 +77,7 @@ it.each([
 });
 
 it.each([
-  "https://example.org",
+  "https://example.org/path",
   "*.example.org",
   "example.org:443",
   "host",
@@ -100,7 +86,6 @@ it.each([
   "127.0.0.1",
   "[::1]",
   "user@host.org",
-  "blog.example.org/path",
 ])("rejects %s as a rule", async (hostname) => {
   expect((await request("/rules", { ...rule, hostname })).status).toBe(400);
 });

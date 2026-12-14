@@ -1,8 +1,4 @@
-import {
-  createExecutionContext,
-  waitOnExecutionContext,
-} from "cloudflare:test";
-import worker from "../src/index";
+import { fetchApi } from "./fixtures/api";
 import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -573,13 +569,7 @@ it("stops on model deprecation without an HTTP status and reports it in Recent a
   expect(await processSummary(env, first, run)).toBe(false);
   await processSummary(env, first, run);
   expect(run).toHaveBeenCalledTimes(1);
-  const ctx = createExecutionContext();
-  const response = await worker.fetch(
-    new Request("https://reader.example.org/app/api/summaries"),
-    env,
-    ctx,
-  );
-  await waitOnExecutionContext(ctx);
+  const response = await fetchApi("/app/api/summaries");
   expect(await response.json()).toMatchObject({
     activity: expect.arrayContaining([
       expect.objectContaining({
@@ -660,13 +650,7 @@ it("reports today's reservations separately from outcomes across UTC midnight", 
     }),
     () => today + 1,
   );
-  const ctx = createExecutionContext();
-  const response = await worker.fetch(
-    new Request("https://reader.example.org/app/api/summaries"),
-    env,
-    ctx,
-  );
-  await waitOnExecutionContext(ctx);
+  const response = await fetchApi("/app/api/summaries");
   const data = await response.json<unknown>();
   expect(data).toMatchObject({
     today: { used: 1, completed: 1, failed: 1, skipped: 0 },

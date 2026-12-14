@@ -3,7 +3,15 @@ import {
   createExecutionContext,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { getDb } from "../src/lib/db";
 import { users } from "../src/db/schema";
 import type workerEntry from "../src/index";
@@ -132,14 +140,18 @@ async function publicJwk(pair: CryptoKeyPair): Promise<JsonWebKey> {
   return exported;
 }
 
+// Only rotation needs another key pair. Each test still imports a fresh Worker and JWKS cache.
+beforeAll(async () => {
+  key = await generateRsaKey();
+  jwk = await publicJwk(key);
+});
+
 beforeEach(async () => {
   vi.resetModules();
   worker = (await import("../src/index")).default;
   vi.spyOn(Date, "now").mockReturnValue(NOW * 1000);
   await env.DB.exec("DELETE FROM api_tokens");
   await env.DB.exec("DELETE FROM users");
-  key = await generateRsaKey();
-  jwk = await publicJwk(key);
   jwksFetch = vi.fn<() => Promise<Response>>(async () =>
     Response.json({ keys: [{ ...jwk, kid: "primary" }] }),
   );

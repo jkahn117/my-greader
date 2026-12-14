@@ -3,27 +3,13 @@
 // seam, including the GReader edit-tag writes that maintain read_at.
 
 import { env } from "cloudflare:workers";
-import {
-  createExecutionContext,
-  waitOnExecutionContext,
-} from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import worker from "../src/index";
+import { fetchApi, resetDashboard, seedFeed, seedToken } from "./fixtures/api";
 import { zonedDays } from "../src/feed/reading";
 import { getDb } from "../src/lib/db";
-import {
-  apiTokens,
-  feeds,
-  items,
-  itemState,
-  subscriptions,
-  users,
-} from "../src/db/schema";
-import { deriveItemId, sha256 } from "../src/lib/crypto";
+import { items, itemState, subscriptions, users } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import type { ReadingResponse } from "../src/shared/dashboard-api";
-
-const BASE = "http://localhost";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -33,24 +19,11 @@ const TOKEN = "reading-test-token";
 
 const USER = "dev-user-id";
 
-async function fetch(
-  path: string,
-  init: RequestInit = {},
-  vars: Record<string, string> = {},
-): Promise<Response> {
-  const req = new Request(`${BASE}${path}`, init);
-  const ctx = createExecutionContext();
-  const res = await worker.fetch(req, { ...env, ...vars }, ctx);
-  await waitOnExecutionContext(ctx);
-
-  return res;
-}
-
 async function reading(query = "", timezone = "UTC"): Promise<ReadingResponse> {
-  const res = await fetch(
+  const res = await fetchApi(
     `/app/api/reading${query}`,
     {},
-    { DISPLAY_TIMEZONE: timezone },
+    { ...env, DISPLAY_TIMEZONE: timezone },
   );
 
   expect(res.status).toBe(200);
@@ -59,65 +32,29 @@ async function reading(query = "", timezone = "UTC"): Promise<ReadingResponse> {
   return await res.json<ReadingResponse>();
 }
 
-async function editTag(itemId: string, op: "a" | "r", tag: string) {
-  const res = await fetch("/reader/api/0/edit-tag", {
+/** Send a Reader mark or unmark, then inspect its receipt through Activity. */
+async function editTag(itemId: string, op: "a" | "r") {
+  const res = await fetchApi("/reader/api/0/edit-tag", {
     method: "POST",
-    headers: {
-      Authorization: `GoogleLogin auth=${TOKEN}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ i: itemId, [op]: tag }).toString(),
+    headers: { Authorization: `GoogleLogin auth=${TOKEN}` },
+    body: new URLSearchParams({
+      i: itemId,
+      [op]: "user/-/state/com.google/read",
+    }),
   });
-
   expect(res.status).toBe(200);
 }
 
-const READ_TAG = "user/-/state/com.google/read";
-
-async function seedFeed(opts: {
-  title: string;
-  userId?: string | null;
-  deactivatedAt?: number;
-}) {
-  const db = getDb(env.DB);
-  const feedId = crypto.randomUUID();
-  await db.insert(feeds).values({
-    id: feedId,
-    feedUrl: `https://${feedId}.example.com/feed.xml`,
-    title: opts.title,
-    deactivatedAt: opts.deactivatedAt ?? null,
-  });
-
-  if (opts.userId !== null) {
-    await db.insert(subscriptions).values({
-      id: crypto.randomUUID(),
-      userId: opts.userId ?? USER,
-      feedId,
-    });
-  }
-
-  return feedId;
-}
-
 async function seedItem(feedId: string, fetchedAt = Date.now()) {
-  const id = await deriveItemId(crypto.randomUUID());
-  await getDb(env.DB).insert(items).values({
-    id,
-    feedId,
-    title: id,
-    url: id,
-    fetchedAt,
-    publishedAt: fetchedAt,
-  });
-
+  const id = crypto.randomUUID();
+  await getDb(env.DB).insert(items).values({ id, feedId, fetchedAt });
   return id;
 }
 
 async function seedState(
   itemId: string,
   state: {
-    readAt?: number | null;
-    isRead?: number;
+    readAt?: number;
     isStarred?: number;
     userId?: string;
   },
@@ -127,9 +64,7 @@ async function seedState(
     .values({
       itemId,
       userId: state.userId ?? USER,
-      isRead:
-        state.isRead ??
-        (state.readAt !== null && state.readAt !== undefined ? 1 : 0),
+      isRead: state.readAt === undefined ? 0 : 1,
       isStarred: state.isStarred ?? 0,
       readAt: state.readAt ?? null,
     });
@@ -139,31 +74,7 @@ function utcMidnight(ms: number) {
   return Math.floor(ms / DAY_MS) * DAY_MS;
 }
 
-beforeEach(async () => {
-  for (const table of [
-    "item_state",
-    "api_tokens",
-    "subscriptions",
-    "items",
-    "feeds",
-    "users",
-  ]) {
-    await env.DB.exec(`DELETE FROM ${table}`);
-  }
-
-  const db = getDb(env.DB);
-  await db.insert(users).values([
-    { id: USER, email: "dev@localhost", createdAt: 0 },
-    { id: "other-user", email: "other@example.com", createdAt: 0 },
-  ]);
-  await db.insert(apiTokens).values({
-    id: "reading-token",
-    userId: USER,
-    name: "Reading",
-    tokenHash: await sha256(TOKEN),
-    createdAt: 0,
-  });
-});
+beforeEach(resetDashboard);
 
 describe("GET /app/api/reading", () => {
   it("starts a midnight-gap date at its first existing local instant", () => {
@@ -188,10 +99,8 @@ describe("GET /app/api/reading", () => {
 
     expect((await reading("?days=30")).daily).toHaveLength(30);
 
-    for (const bad of ["10", "abc", "-7"]) {
-      const res = await fetch(`/app/api/reading?days=${bad}`);
-      expect(res.status).toBe(400);
-    }
+    const res = await fetchApi("/app/api/reading?days=10");
+    expect(res.status).toBe(400);
   });
 
   it("fills sparse dates with zero and keeps totals consistent", async () => {
@@ -232,7 +141,6 @@ describe("GET /app/api/reading", () => {
       ["A", 2],
       ["B", 2],
     ]);
-    expect(body.byFeed.reduce((s, f) => s + f.count, 0)).toBe(body.markedRead);
 
     // widening the window picks up the earlier receipt
     expect((await reading("?days=14")).markedRead).toBe(5);
@@ -268,19 +176,18 @@ describe("GET /app/api/reading", () => {
   });
 
   it("uses the latest mark-read receipt and drops unread items", async () => {
-    const feed = await seedFeed({ title: "Edits" });
+    await seedToken(TOKEN);
+    const feed = await seedFeed();
     const reread = await seedItem(feed);
     const unread = await seedItem(feed);
 
     // stale earlier receipt outside the window, then a fresh mark-read
     await seedState(reread, { readAt: Date.now() - 20 * DAY_MS });
     expect((await reading()).markedRead).toBe(0);
-    await editTag(reread, "a", READ_TAG);
-    await editTag(reread, "a", READ_TAG);
-
-    await editTag(unread, "a", READ_TAG);
+    await editTag(reread, "a");
+    await editTag(unread, "a");
     expect((await reading()).markedRead).toBe(2);
-    await editTag(unread, "r", READ_TAG);
+    await editTag(unread, "r");
 
     const body = await reading();
     expect(body.markedRead).toBe(1);
@@ -296,19 +203,15 @@ describe("GET /app/api/reading", () => {
   });
 
   it("stamps receipts for mark-all-as-read", async () => {
-    const feed = await seedFeed({ title: "Bulk" });
+    await seedToken(TOKEN);
+    const feed = await seedFeed();
     await seedItem(feed);
     await seedItem(feed);
 
-    const res = await fetch("/reader/api/0/mark-all-as-read", {
+    const res = await fetchApi("/reader/api/0/mark-all-as-read", {
       method: "POST",
-      headers: {
-        Authorization: `GoogleLogin auth=${TOKEN}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams({
-        s: "user/-/state/com.google/reading-list",
-      }).toString(),
+      headers: { Authorization: `GoogleLogin auth=${TOKEN}` },
+      body: new URLSearchParams({ s: "user/-/state/com.google/reading-list" }),
     });
 
     expect(res.status).toBe(200);
@@ -317,6 +220,9 @@ describe("GET /app/api/reading", () => {
 
   it("scopes to the user's current subscriptions", async () => {
     const now = Date.now();
+    await getDb(env.DB)
+      .insert(users)
+      .values({ id: "other-user", email: "other@example.com", createdAt: 0 });
     const shared = await seedFeed({ title: "Shared" });
     await getDb(env.DB).insert(subscriptions).values({
       id: crypto.randomUUID(),

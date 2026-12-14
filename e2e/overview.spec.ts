@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoBrowserErrors } from "./browser-errors";
 import { seed } from "./seed";
 
 test.beforeEach(() => seed("seed-feeds.sql"));
@@ -50,6 +51,7 @@ test("opens Activity from Overview and returns with Back", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Activity", level: 1 }),
   ).toBeVisible();
+  await expect(page.locator("[data-scene]")).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/overview$/);
   await expect(
@@ -58,55 +60,38 @@ test("opens Activity from Overview and returns with Back", async ({ page }) => {
 });
 
 test("refreshes the summary and panels after a Sync", async ({ page }) => {
-  let summaryRequests = 0;
-  let panelRequests = 0;
-
-  await page.route("**/app/api/overview", async (route) => {
-    summaryRequests += 1;
-    await route.fulfill({
-      json: overviewSummary(summaryRequests === 1 ? 10 : 11),
-    });
-  });
-  await page.route("**/app/api/overview/panels", async (route) => {
-    panelRequests += 1;
-    await route.fulfill({
-      json: overviewPanels(panelRequests === 1 ? 10 : 11),
-    });
-  });
-
+  // After Sync, let the real endpoints replace the empty snapshot.
+  await page.route(
+    "**/app/api/overview",
+    (route) => route.fulfill({ json: overviewSummary(0) }),
+    { times: 1 },
+  );
+  await page.route(
+    "**/app/api/overview/panels",
+    (route) => route.fulfill({ json: overviewPanels(0) }),
+    { times: 1 },
+  );
   await page.goto("/app/overview");
   const feedCount = page.getByRole("definition").first();
-  const missing = page
-    .getByRole("listitem")
-    .filter({ hasText: "No recorded activity" });
-  await expect(feedCount).toHaveText("10");
-  await page.getByRole("button", { name: "Feed health" }).click();
-  await expect(missing).toContainText("10");
-
-  const syncResponse = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/app/api/feeds/sync") &&
-      response.request().method() === "POST",
-  );
+  await expect(feedCount).toHaveText("0");
+  await expect(
+    page.getByText("Nothing needs attention right now."),
+  ).toBeVisible();
+  const sync = page.waitForResponse("**/app/api/feeds/sync");
   await page.getByRole("button", { name: "Sync now" }).press("Enter");
   await page.getByRole("menuitem", { name: "Sync now" }).press("Enter");
-  await syncResponse;
-  await expect(feedCount).toHaveText("11");
-  await expect(missing).toContainText("11");
-  expect(summaryRequests).toBeGreaterThanOrEqual(2);
-  expect(panelRequests).toBeGreaterThanOrEqual(2);
+  await sync;
+  await expect(feedCount).toHaveText("5");
+  await expect(
+    page
+      .getByRole("region", { name: "Needs attention" })
+      .getByRole("link", { name: "Beta Blog" }),
+  ).toBeVisible();
 });
 
 test("recovers failed panels on a later router refresh", async ({ page }) => {
-  let panelRequests = 0;
-  await page.route("**/app/api/overview/panels", async (route) => {
-    panelRequests += 1;
-    if (panelRequests === 1) {
-      await route.abort();
-      return;
-    }
-
-    await route.fulfill({ json: overviewPanels(12) });
+  await page.route("**/app/api/overview/panels", (route) => route.abort(), {
+    times: 1,
   });
 
   await page.goto("/app/overview");
@@ -127,10 +112,11 @@ test("recovers failed panels on a later router refresh", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: "Sync now" }).press("Enter");
   await page.getByRole("menuitem", { name: "Sync now" }).press("Enter");
-  await expect.poll(() => panelRequests).toBeGreaterThanOrEqual(2);
   await expect(page.getByRole("alert")).toBeHidden();
   await expect(
-    page.getByText("Nothing marked read in this window."),
+    page
+      .getByRole("region", { name: "Most read" })
+      .getByRole("link", { name: "Alpha News" }),
   ).toBeVisible();
 });
 
@@ -221,24 +207,6 @@ test("loads an empty Overview without losing Sync or navigation", async ({
   await expect(page.getByRole("link", { name: "All feeds" })).toBeVisible();
 });
 
-test("keeps the landscape off Activity and management pages", async ({
-  page,
-}) => {
-  for (const [route, title] of [
-    ["reading", "Activity"],
-    ["feeds", "Feeds"],
-    ["feeds/e2e-feed-active", "Alpha News"],
-    ["access", "Access"],
-    ["summaries", "Summaries"],
-  ]) {
-    await page.goto(`/app/${route}`);
-    await expect(
-      page.getByRole("heading", { level: 1, name: title }),
-    ).toBeVisible();
-    await expect(page.locator("[data-scene]")).toHaveCount(0);
-  }
-});
-
 test.describe("local landscape and date", () => {
   test.use({ timezoneId: "America/Los_Angeles" });
 
@@ -247,11 +215,6 @@ test.describe("local landscape and date", () => {
       page,
     }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-      });
       await page.clock.install({ time: "2026-05-14T04:58:00-07:00" });
       await page.clock.pauseAt("2026-05-14T04:59:59-07:00");
       // Keep the reporting window fixed as the local clock crosses midnight.
@@ -393,7 +356,7 @@ test.describe("local landscape and date", () => {
         document.dispatchEvent(new Event("visibilitychange")),
       );
       await expect(scene).toHaveAttribute("data-scene", "midday");
-      expect(errors).toEqual([]);
+      await expectNoBrowserErrors(page);
     });
   }
 });

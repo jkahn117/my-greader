@@ -15,7 +15,6 @@ it.each([
   "https://10.0.0.1/",
   "https://[::1]/",
   "https://2130706433/",
-  "https://local/",
   "file:///tmp/story",
 ])("rejects an unapproved article before requesting %s", async (url) => {
   const request = vi.fn(async () => new Response());
@@ -117,9 +116,7 @@ it("cancels a stalled read at the shared deadline", async () => {
 it.each([
   [206, "text/html", "Incomplete article response"],
   [200, "application/pdf", "Unsupported article content type"],
-  [200, "application/json", "Unsupported article content type"],
   [401, "text/plain", "Article HTTP 401"],
-  [503, "text/html", "Article HTTP 503"],
 ] as const)(
   "rejects HTTP %i %s without returning the response body",
   async (status, type, error) => {

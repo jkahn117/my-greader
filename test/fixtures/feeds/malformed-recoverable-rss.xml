@@ -4,9 +4,14 @@
     <title>Recovered Field Notes</title>
     <link>https://broken.example.test/notes/</link>
     <item>
+      <title>Invalid</title>
+      <guid>bad-date</guid>
+      <pubDate>invalid</pubDate>
+    </item>
+    <item>
       <guid>recovered-item-id</guid>
       <title>Recovered Item</title>
       <link>/notes/recovered</link>
       <description>Summary from a truncated document.</description>
       <content:encoded><![CDATA[<p>Recovered full content with the complete body from the source.</p>]]></content:encoded>
-      <pubDate>Wed, 03 Apr 2024 12:00:00 GMT</pubDate>
+      <pubDate>Sat, 01 Jun 2024 10:00:00 GMT</pubDate>

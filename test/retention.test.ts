@@ -1,84 +1,144 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  apiTokens,
+  cycleRuns,
+  feedPollAttempts,
+  feeds,
+  items,
+  itemState,
+  itemSummaries,
+  users,
+} from "../src/db/schema";
 import { createRetentionManager } from "../src/feed/retention";
+import worker from "../src/index";
+import { getDb } from "../src/lib/db";
 
 const NOW = Date.UTC(2026, 3, 6, 3);
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Seeds Items in D1 without moving a large fixture through the Worker. */
-async function seedItems(count: number, prefix: string, fetchedAt: number) {
-  for (let start = 0; start < count; start += 1000) {
-    const end = Math.min(count, start + 1000);
-    await env.DB.prepare(
-      `WITH RECURSIVE n(i) AS (
-         SELECT ? UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?
-       )
-       INSERT INTO items (id, feed_id, fetched_at)
-       SELECT ? || i, 'feed', ? FROM n`,
-    )
-      .bind(start, end, prefix, fetchedAt)
-      .run();
-  }
-}
-
-/** Seeds enough Cycle Runs to model the 30-minute polling schedule. */
-async function seedCycleRuns(
-  count: number,
-  ranAt: number,
-  prefix = "expired-",
-) {
-  await env.DB.prepare(
-    `WITH RECURSIVE n(i) AS (
-       SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?
-     )
-     INSERT INTO cycle_runs (id, ran_at)
-     SELECT ? || i, ? FROM n`,
-  )
-    .bind(count, prefix, ranAt)
-    .run();
-}
+const DAY_MS = 86_400_000;
+const db = getDb(env.DB);
 
 beforeEach(async () => {
-  await env.DB.exec("DELETE FROM item_state");
-  await env.DB.exec("DELETE FROM items");
-  await env.DB.exec("DELETE FROM feed_poll_attempts");
-  await env.DB.exec("DELETE FROM cycle_runs");
-  await env.DB.exec("DELETE FROM feeds");
-  await env.DB.exec("DELETE FROM users");
-  await env.DB.prepare(
-    "INSERT INTO feeds (id, feed_url) VALUES ('feed', 'https://example.com/rss')",
-  ).run();
+  await env.DB.exec(`DELETE FROM item_state;
+    DELETE FROM items;
+    DELETE FROM feed_poll_attempts;
+    DELETE FROM cycle_runs;
+    DELETE FROM feeds;
+    DELETE FROM api_tokens;
+    DELETE FROM users;`);
+  await db
+    .insert(feeds)
+    .values({ id: "feed", feedUrl: "https://example.test/rss" });
 });
+afterEach(() => vi.restoreAllMocks());
 
-describe("createRetentionManager", () => {
-  it("drains a weekly backlog within the target across bounded runs", async () => {
-    await seedItems(6000, "first-", NOW - 31 * DAY_MS);
-    await seedCycleRuns(336, NOW - 91 * DAY_MS, "first-");
-    const retention = createRetentionManager(env.DB, () => NOW);
+describe("Weekly retention", () => {
+  it("applies the configured Item window, protects shared stars and expires history and revoked tokens", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const expired = NOW - 91 * DAY_MS;
+    const boundary = NOW - 90 * DAY_MS;
+    await db.insert(users).values([
+      { id: "reader", email: "reader@example.test", createdAt: 0 },
+      { id: "saver", email: "saver@example.test", createdAt: 0 },
+    ]);
+    await db.insert(apiTokens).values(
+      [
+        { id: "active", revokedAt: null },
+        { id: "recent", revokedAt: NOW - 6 * DAY_MS },
+        { id: "expired", revokedAt: NOW - 7 * DAY_MS },
+      ].map((token) => ({
+        ...token,
+        userId: "reader",
+        name: token.id,
+        tokenHash: token.id,
+        createdAt: 0,
+      })),
+    );
+    await db.insert(cycleRuns).values([
+      { id: "past", ranAt: expired },
+      { id: "keep", ranAt: boundary },
+    ]);
+    await db.insert(feedPollAttempts).values([
+      { id: "old", cycleRunId: "past", feedId: "feed", startedAt: expired },
+      {
+        id: "current",
+        cycleRunId: "keep",
+        feedId: "feed",
+        startedAt: boundary,
+      },
+    ]);
+    await db
+      .update(feeds)
+      .set({ pollOwnerAttemptId: "old", pollLeaseExpiresAt: expired });
+    await db.insert(items).values([
+      {
+        id: "saved",
+        feedId: "feed",
+        fetchedAt: expired,
+        firstIngestionAttemptId: "old",
+      },
+      { id: "remove", feedId: "feed", fetchedAt: NOW - 8 * DAY_MS },
+      {
+        id: "recent",
+        feedId: "feed",
+        fetchedAt: NOW - 6 * DAY_MS,
+        firstIngestionAttemptId: "current",
+      },
+    ]);
+    await db.insert(itemState).values([
+      { itemId: "saved", userId: "reader", isRead: 1 },
+      { itemId: "saved", userId: "saver", isStarred: 1 },
+      { itemId: "remove", userId: "reader", isRead: 1 },
+    ]);
+    await db.insert(itemSummaries).values(
+      ["saved", "remove"].map((itemId) => ({
+        itemId,
+        hostname: "example.test",
+        requiresRetrieval: 0,
+        createdAt: expired,
+      })),
+    );
 
-    expect(await retention.purge(30)).toEqual({
-      itemsDeleted: 6000,
-      statesDeleted: 0,
-      cycleRunsDeleted: 336,
-      itemsBacklogRemaining: false,
-      cycleRunsBacklogRemaining: false,
-    });
+    await worker.scheduled(
+      { cron: "0 3 * * 1" },
+      { ...env, ITEM_RETENTION_DAYS: "7" },
+    );
 
-    await seedItems(4000, "second-", NOW - 31 * DAY_MS);
-    await seedCycleRuns(336, NOW - 91 * DAY_MS, "second-");
-    expect(await retention.purge(30)).toEqual({
-      itemsDeleted: 4000,
-      statesDeleted: 0,
-      cycleRunsDeleted: 336,
-      itemsBacklogRemaining: false,
-      cycleRunsBacklogRemaining: false,
-    });
+    expect(
+      await db.select().from(apiTokens).orderBy(apiTokens.id),
+    ).toMatchObject([{ id: "active" }, { id: "recent" }]);
+    expect(await db.select().from(items).orderBy(items.id)).toMatchObject([
+      { id: "recent", firstIngestionAttemptId: "current" },
+      { id: "saved", firstIngestionAttemptId: null },
+    ]);
+    expect(
+      await db.select().from(itemState).orderBy(itemState.userId),
+    ).toMatchObject([
+      { itemId: "saved", userId: "reader", isRead: 1, isStarred: 0 },
+      { itemId: "saved", userId: "saver", isRead: 0, isStarred: 1 },
+    ]);
+    expect(await db.select().from(itemSummaries)).toMatchObject([
+      { itemId: "saved" },
+    ]);
+    expect(await db.select().from(cycleRuns)).toMatchObject([{ id: "keep" }]);
+    expect(await db.select().from(feedPollAttempts)).toMatchObject([
+      { id: "current" },
+    ]);
+    expect(await db.select().from(feeds)).toMatchObject([
+      { pollOwnerAttemptId: null, pollLeaseExpiresAt: null },
+    ]);
+    expect(
+      (await env.DB.prepare("PRAGMA foreign_key_check").all()).results,
+    ).toEqual([]);
   });
 
   it("reports remaining eligible backlog after the per-run caps, then drains it", async () => {
-    await seedItems(10_001, "old-", NOW - 31 * DAY_MS);
-    await seedCycleRuns(401, NOW - 91 * DAY_MS);
+    await env.DB.prepare(`WITH RECURSIVE n(i) AS (
+      SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 10001
+    ) INSERT INTO items (id, feed_id, fetched_at) SELECT i, 'feed', 0 FROM n`).run();
+    await env.DB.prepare(`WITH RECURSIVE n(i) AS (
+      SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 401
+    ) INSERT INTO cycle_runs (id, ran_at) SELECT i, 0 FROM n`).run();
     const retention = createRetentionManager(env.DB, () => NOW);
 
     expect(await retention.purge(30)).toEqual({
@@ -95,68 +155,5 @@ describe("createRetentionManager", () => {
       itemsBacklogRemaining: false,
       cycleRunsBacklogRemaining: false,
     });
-  });
-
-  it("keeps a shared starred Item and its states, and detaches retained attribution before history deletion", async () => {
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO users (id, email, created_at) VALUES ('reader', 'reader@example.com', ?)",
-      ).bind(NOW),
-      env.DB.prepare(
-        "INSERT INTO users (id, email, created_at) VALUES ('saver', 'saver@example.com', ?)",
-      ).bind(NOW),
-    ]);
-    await env.DB.prepare(
-      "INSERT INTO cycle_runs (id, ran_at) VALUES ('old-run', ?)",
-    )
-      .bind(NOW - 91 * DAY_MS)
-      .run();
-    await env.DB.prepare(
-      "INSERT INTO feed_poll_attempts (id, cycle_run_id, feed_id, started_at) VALUES ('old-attempt', 'old-run', 'feed', ?)",
-    )
-      .bind(NOW - 91 * DAY_MS)
-      .run();
-    await env.DB.prepare(
-      "INSERT INTO items (id, feed_id, fetched_at, first_ingestion_attempt_id) VALUES ('saved', 'feed', ?, 'old-attempt')",
-    )
-      .bind(NOW - 31 * DAY_MS)
-      .run();
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO item_state (item_id, user_id, is_read) VALUES ('saved', 'reader', 1)",
-      ),
-      env.DB.prepare(
-        "INSERT INTO item_state (item_id, user_id, is_starred) VALUES ('saved', 'saver', 1)",
-      ),
-    ]);
-    const result = await createRetentionManager(env.DB, () => NOW).purge(30);
-
-    expect(result).toEqual({
-      itemsDeleted: 0,
-      statesDeleted: 0,
-      cycleRunsDeleted: 1,
-      itemsBacklogRemaining: false,
-      cycleRunsBacklogRemaining: false,
-    });
-    expect(
-      (
-        await env.DB.prepare(
-          "SELECT id, first_ingestion_attempt_id FROM items",
-        ).all()
-      ).results,
-    ).toEqual([{ id: "saved", first_ingestion_attempt_id: null }]);
-    expect(
-      (
-        await env.DB.prepare(
-          "SELECT user_id, is_read, is_starred FROM item_state ORDER BY user_id",
-        ).all()
-      ).results,
-    ).toEqual([
-      { user_id: "reader", is_read: 1, is_starred: 0 },
-      { user_id: "saver", is_read: 0, is_starred: 1 },
-    ]);
-    expect(
-      (await env.DB.prepare("PRAGMA foreign_key_check").all()).results,
-    ).toEqual([]);
   });
 });
