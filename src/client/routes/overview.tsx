@@ -3,101 +3,18 @@ import type {
   OverviewPanelsResponse,
   OverviewResponse,
 } from "../../shared/dashboard-api";
+import { OverviewHeading } from "../components/overview-heading";
 import { OverviewPanels } from "../components/overview-panels";
-import { PageHeading } from "../components/page-headings";
-import { SyncButton } from "../components/sync-button";
-import { formatTime } from "../lib/time";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../components/ui/card";
+import { Card, CardContent } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 
-/** Page subtitle line describing the latest polling-cycle lifecycle. */
-function cycleSubtitle(cycle: OverviewResponse["latestCycle"]): string {
-  switch (cycle.state) {
-    case "running":
-      return "A polling cycle is running now.";
-    case "completed":
-      return `Latest completed polling activity was ${formatTime(cycle.ranAt)}.`;
-    case "empty":
-      return `Latest polling activity checked nothing ${formatTime(cycle.ranAt)}.`;
-    case "unknown":
-      return `Latest recorded polling activity was ${formatTime(cycle.ranAt)}.`;
-    default:
-      return "No polling activity recorded yet.";
-  }
-}
-
-/** Sub-line for the attention card: kind breakdown or all-clear. */
-function attentionSubtitle(a: OverviewResponse["attention"]): string {
-  const parts: Array<string> = [];
-
-  if (a.rateLimited > 0) {
-    parts.push(`${a.rateLimited} rate limited`);
-  }
-
-  if (a.failing > 0) {
-    parts.push(`${a.failing} failing`);
-  }
-
-  if (a.autoDeactivated > 0) {
-    parts.push(`${a.autoDeactivated} auto-deactivated`);
-  }
-
-  if (a.manuallyPaused > 0) {
-    parts.push(`${a.manuallyPaused} manually paused`);
-  }
-
-  return parts.length > 0 ? parts.join(" · ") : "All feeds healthy";
-}
-
-/** Summary stat tile in the required Overview order. */
-function StatCard({
-  label,
-  value,
-  sub,
-}: {
-  label: string;
-  value: number | string;
-  sub?: string;
-}) {
-  return (
-    <Card className="gap-1">
-      <CardHeader className="gap-1">
-        <CardDescription className="text-[13px] leading-none">
-          {label}
-        </CardDescription>
-        <CardTitle className="text-3xl leading-none font-semibold">
-          {value}
-        </CardTitle>
-      </CardHeader>
-      {sub && (
-        <CardContent className="pt-0">
-          <p className="text-xs text-muted-foreground">{sub}</p>
-        </CardContent>
-      )}
-    </Card>
-  );
-}
-
-/** Skeleton shown while the overview loader is in flight. */
+/** Keep the loading layout close to the height of the heading and totals. */
 export function OverviewPending() {
   return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="h-8 w-72" />
-        <Skeleton className="h-4 w-96 max-w-full" />
-      </div>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-28 w-full" />
-        ))}
-      </div>
+    <div role="status" className="space-y-5">
+      <span className="sr-only">Loading Overview</span>
+      <Skeleton className="h-40 rounded-xl" />
+      <Skeleton className="h-36 sm:h-16" />
     </div>
   );
 }
@@ -124,11 +41,7 @@ export function OverviewError({ status }: { status?: number }) {
   );
 }
 
-/**
- * Overview: summary totals in the spec order
- * (Feeds, New Items 7d, Items marked read 7d, Feeds needing attention), then
- * reading + feed health panels, then the compact Needs attention list.
- */
+/** The summary and Sync remain available even if the panel request fails. */
 export function OverviewPage({
   data,
   panels,
@@ -136,42 +49,40 @@ export function OverviewPage({
   data: OverviewResponse;
   panels: OverviewPanelsResponse | null;
 }) {
+  const metrics = [
+    { label: "Feeds", value: data.feedCount },
+    { label: "New items · 7d", value: data.newItemsLast7Days },
+    { label: "Marked read · 7d", value: data.markedReadLast7Days },
+    {
+      label: "Need attention",
+      value: data.attention.total,
+      warning: data.attention.total > 0,
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      <PageHeading
-        title="Overview"
-        description={`Reading activity and Feed health. ${cycleSubtitle(data.latestCycle)}`}
-        action={<SyncButton />}
-      />
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard
-          label="Your Feeds"
-          value={data.feedCount}
-          sub={`${data.activeFeedCount} active · ${data.deactivatedFeedCount} deactivated`}
-        />
-        <StatCard
-          label="New Items · 7 days"
-          value={data.newItemsLast7Days}
-          sub="In your Subscriptions"
-        />
-        <StatCard
-          label="Items marked read · 7 days"
-          value={data.markedReadLast7Days}
-          sub="Client-reported read state"
-        />
-        <StatCard
-          label="Feeds needing attention"
-          value={data.attention.total}
-          sub={attentionSubtitle(data.attention)}
-        />
-      </div>
-
-      <OverviewPanels
-        data={panels}
-        timezone={data.timezone}
-        feedCount={data.feedCount}
-      />
+    <div className="space-y-5">
+      <OverviewHeading cycle={data.latestCycle} />
+      <dl
+        aria-label="Overview totals"
+        aria-description="New and marked-read items cover the last 168 hours."
+        className="grid grid-cols-2 gap-y-4 border-b pb-5 sm:grid-cols-4"
+      >
+        {metrics.map(({ label, value, warning }) => (
+          <div
+            key={label}
+            className="even:border-l even:pl-4 sm:not-first:border-l sm:not-first:pl-5"
+          >
+            <dt className="text-supporting text-muted-foreground">{label}</dt>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere sm:text-[1.75rem] sm:leading-tight">
+              <span className={warning ? "text-warning-foreground" : undefined}>
+                {value.toLocaleString("en-US")}
+              </span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <OverviewPanels data={panels} summary={data} />
     </div>
   );
 }

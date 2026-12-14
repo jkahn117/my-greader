@@ -16,7 +16,7 @@ import {
  * "Sync now ⌄" — normal sync is the single primary action; forced sync is a
  * deliberately secondary menu item so it is never triggered accidentally.
  */
-export function SyncButton() {
+export function SyncButton({ inverted = false }: { inverted?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -44,10 +44,18 @@ export function SyncButton() {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className={inverted ? "contents" : "flex flex-col items-end gap-1"}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button disabled={busy}>
+          <Button
+            disabled={busy}
+            variant={inverted ? "outline" : "default"}
+            className={
+              inverted
+                ? "bg-card text-card-foreground focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-foreground"
+                : undefined
+            }
+          >
             <RefreshCw className={busy ? "animate-spin" : ""} />
             Sync now
             <ChevronDown />
@@ -63,7 +71,12 @@ export function SyncButton() {
         </DropdownMenuContent>
       </DropdownMenu>
       {message && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p
+          role="status"
+          className={
+            inverted ? "order-last basis-full" : "text-xs text-muted-foreground"
+          }
+        >
           {message}
         </p>
       )}

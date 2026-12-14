@@ -49,3 +49,11 @@ The header can wrap when space is tight. The menu aligns to the right and stays 
 ```
 
 Change the token when its role needs to change everywhere. Change the shared component when all its uses need the same adjustment. If a difference recurs and means something, such as an outline action versus a primary one, give it a named variant instead of repeating utility classes. Keep one-off layout in the page.
+
+## Illustrated Overview heading
+
+Use [OverviewHeading](../src/client/components/overview-heading.tsx) only on Overview. Use `PageHeading` on Activity, Feeds, Feed details, Summaries, and Access.
+
+The browser's local clock selects Daybreak at 05:00, Midday at 11:00, and Nightfall at 18:00. The date changes at midnight. The heading also checks the clock when the tab becomes visible. These changes do not affect polling or reporting windows.
+
+Keep the date, title, polling status, and **Sync now** in HTML over the dark gradient. The decorative SVG crops on phones. Check keyboard focus and text contrast against all three skies when changing the banner.
