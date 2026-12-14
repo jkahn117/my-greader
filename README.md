@@ -112,16 +112,42 @@ The former server-rendered `/app/metrics` and `/app/timeline` pages and top-leve
 
 ## Updating an existing deployment
 
-Back up production D1 and review pending SQL migrations before updating. Keep the existing database UUID and the ordered `drizzle/*.sql` files. `cf` still uses `d1_migrations` to track applied files. Keep the existing Worker and Workflow names so the deploy updates them in place. Apply pending migrations before deploying the Worker:
+### Set up the GitHub release environment
 
-```bash
-pnpm install --frozen-lockfile
-pnpm check
-pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
-pnpm deploy
-```
+Complete the fresh deployment first. Keep the existing Worker and Workflow names, D1 UUID, and Worker secrets. The release workflow will not create missing bindings or apply migrations.
 
-`pnpm deploy` builds the React client and Worker together, then deploys the `.cloudflare/output/` build. Existing Worker secrets are retained. Keep the hostname-wide Access application: it must cover `/app`, `/app/api/*`, and client assets, not just the old management paths. Keep reader bypass policies narrowly scoped to the reader routes, never `/api/*` or `/app/api/*`. Confirm both Access login and Current sync after deployment. These are operator steps, not an indication that this release has passed its checks.
+In **Settings → Environments**, create `production` and restrict its deployment branches to `main`. If your GitHub plan supports required reviewers for this repository, you can require approval before the release job starts. Add these credentials as secrets on `production`, not as repository-wide secrets:
+
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account that owns the Worker and D1 database. It must match `CF_ACCOUNT_ID` in the Worker config.
+- `CLOUDFLARE_D1_READ_TOKEN`: a token with **D1 Read** scoped to that account. The migration check uses this token for a single `SELECT`.
+- `CLOUDFLARE_API_TOKEN`: a separate token for deployment. Start with Cloudflare's **Edit Cloudflare Workers** template, scoped to the target account and zone. The token needs access to the existing Worker, its triggers, and its custom domain. This workflow does not apply D1 migrations, so it does not need D1 Write.
+
+Add the environment variable `CLOUDFLARE_D1_DATABASE_ID` under **Environment variables** in the same GitHub environment. Set it to the existing database UUID, not its name. The release checks this UUID against the built Worker's `DB` binding before the query.
+
+### Release from `main`
+
+1. In **Actions → Checks**, select **Run workflow**, choose `main`, then select **Run workflow** again. Pull requests to `next` and `main`, and manual runs on other branches, run the local checks but cannot enter the release job. Put schema changes in new `drizzle/*.sql` files. Do not edit, rename, or delete files already in the target branch.
+2. Open the run. If the check reports pending D1 migrations, follow the next section. Pending migrations block the release, not the PR. If the check cannot confirm the target or history, fix the cause before trying again. Do not bypass the check or rewrite `d1_migrations` to make it pass.
+3. When the history is current, the release job deploys the same build that passed Playwright, without building again. Confirm Access login and Current sync after deployment. Keep the hostname-wide Access application and scope bypass policies to the reader routes, never `/api/*` or `/app/api/*`.
+
+Use `gh run list --workflow checks.yml --limit 10` to find a run. Read its output with `gh run view <run-id> --log`.
+
+### Back up and apply pending SQL
+
+1. Check out the `main` commit shown in the blocked run on a trusted machine. Install dependencies with `pnpm install --frozen-lockfile`. Review every pending filename in the run log and read its SQL in `drizzle/`. Confirm the migrations can run while the existing Worker is still serving traffic. If not, plan a separate maintenance window before proceeding.
+2. Sign in to the correct Cloudflare account as an operator authorized to manage D1. Verify `<DATABASE_ID>` matches the production `DB` binding and capture a [D1 Time Travel bookmark](https://developers.cloudflare.com/d1/reference/time-travel/) before applying SQL. Record the bookmark with the database UUID. Time Travel has limited retention. If you need a longer-lived backup, also make a [SQL export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and store it securely.
+
+   ```bash
+   pnpm exec cf d1 time-travel get-bookmark <DATABASE_ID>
+   ```
+
+3. Apply the reviewed SQL from that checkout. This command targets remote D1 and applies all pending files in the directory. Do not run it if the target or pending list differs from what you reviewed.
+
+   ```bash
+   pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
+   ```
+
+4. Start a new **Checks** run on `main`. If `main` has added more migrations, the new run will name them and stop again.
 
 ## Polling and retention
 
@@ -153,7 +179,8 @@ Use the UUID from the `DB` binding in `cloudflare.config.ts`. `--local` uses `.c
 ```bash
 pnpm cf-typegen    # generate types before lint and typecheck on a clean checkout
 pnpm lint          # lint source and tests
-pnpm test          # run both test modes
+pnpm test          # run both Worker test modes and release gate fixtures
+pnpm test:release  # run D1 release gate fixtures without Cloudflare access
 pnpm typecheck     # TypeScript checks
 pnpm build         # CSS + React client + Worker production build
 pnpm check         # lint, test, typecheck, and build
@@ -161,7 +188,7 @@ pnpm format:check  # check formatting without writing files
 pnpm test:browser  # build and run Playwright against the local Worker and client
 ```
 
-Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite without deploying. Vitest uses separate local D1 stores in its development and production-auth modes.
+Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite before the deployment dry run. Vitest uses separate local D1 stores in its development and production-auth modes.
 
 `pnpm dev` delegates to Vite through `cf`. `pnpm cf-typegen` writes `.cloudflare/types/index.d.ts` from the project config. Vite+ reads lint and format settings from `vite.config.ts`. `pnpm studio` opens Drizzle Studio for the default local D1 store. `pnpm format` formats TypeScript files.
 
