@@ -40,6 +40,14 @@ Tab reaches Overview and then Settings. Enter, Space, or Down Arrow opens Settin
 
 The header can wrap when space is tight. The menu aligns to the right and stays within the viewport. It scrolls if the viewport is too short to show all three choices. Sign out remains available below the page content.
 
+## Responsive tables and statuses
+
+Use the `responsive` variant of [Table](../src/client/components/ui/table.tsx) for Feeds and Access. From the `md` breakpoint, the pages set column widths. Below `md`, rows reflow into two columns. The table keeps one set of cells and preserves the header associations and reading order. Use `mobileLabel` to show column context where the header is not visible.
+
+Feeds puts the name, Folder, and status before timing and error counts. Access puts the name and last observed use before state and action. The inline revoke confirmation spans both columns on phones. Keep timing, status labels, and actions visible at either width.
+
+Both pages take their row spacing from `--table-row-padding` in `Table`. Change that value to adjust the vertical spacing on both pages. Use [StatusText](../src/client/components/ui/badge.tsx) for a plain text status: `muted` for routine states such as Healthy or Revoked, `warning` for Rate limited, and `destructive` for failures and automatic deactivation. Supply a label for every tone.
+
 ## Composition example
 
 [Activity](../src/client/routes/reading.tsx) uses `PageHeading` for the title and gives the time-window links to its action slot. The heading controls spacing without knowing that the links update `?days=`.

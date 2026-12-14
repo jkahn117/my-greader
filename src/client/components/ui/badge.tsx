@@ -48,4 +48,20 @@ function Badge({
   );
 }
 
-export { Badge, badgeVariants };
+const statusColors = {
+  muted: "text-muted-foreground",
+  warning: "text-warning-foreground",
+  destructive: "text-destructive",
+};
+
+/** Plain status text for dense lists, with labels supplied by the caller. */
+function StatusText({
+  tone = "muted",
+  ...props
+}: Omit<ComponentProps<"span">, "className"> & {
+  tone?: keyof typeof statusColors;
+}) {
+  return <span className={cn("font-medium", statusColors[tone])} {...props} />;
+}
+
+export { Badge, badgeVariants, StatusText };

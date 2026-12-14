@@ -49,7 +49,7 @@ export function SyncButton({ inverted = false }: { inverted?: boolean }) {
         <DropdownMenuTrigger asChild>
           <Button
             disabled={busy}
-            variant={inverted ? "outline" : "default"}
+            variant="outline"
             className={
               inverted
                 ? "bg-card text-card-foreground focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-foreground"

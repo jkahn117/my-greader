@@ -7,6 +7,7 @@ test("creates a token that is shown once and persists", async ({
   page,
   context,
 }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/app/access");
   await expect(
@@ -18,14 +19,26 @@ test("creates a token that is shown once and persists", async ({
   await expect(page.getByRole("row", { name: /Seeded Retired/ })).toContainText(
     "Revoked",
   );
+  await expect(page.getByRole("row", { name: /Seeded Doomed/ })).toContainText(
+    "Within the last hour",
+  );
   await expect(page.getByText(/e2e-hash-/)).toHaveCount(0);
 
-  const instructions = page.getByRole("button", {
-    name: "Current connection instructions",
-  });
-  await instructions.click();
-  await expect(page.getByText("FreshRSS", { exact: true })).toBeVisible();
-  await expect(page.getByText("http://localhost:5176")).toBeVisible();
+  const tokens = page.getByRole("region", { name: "API Tokens" });
+  await expect(
+    tokens
+      .getByRole("row", { name: /Seeded Keeper/ })
+      .getByText("Last observed use"),
+  ).toBeVisible();
+  await expect(
+    tokens.getByText(/Last use updates at most once an hour/),
+  ).toBeVisible();
+  const instructions = page.getByRole("region", { name: "Connect Current" });
+  await expect(
+    instructions.getByText("FreshRSS", { exact: true }),
+  ).toBeVisible();
+  await expect(instructions.getByText("http://localhost:5176")).toBeVisible();
+  await expect(instructions.getByText("dev@localhost")).toBeVisible();
 
   await page.getByRole("button", { name: "Create API Token" }).click();
   await page.getByLabel("Token name").fill("Playwright Reader");
@@ -36,7 +49,10 @@ test("creates a token that is shown once and persists", async ({
   const raw = (await page.getByTestId("raw-token").textContent())!;
   expect(raw).toMatch(/^[0-9a-f]{64}$/);
 
-  await page.getByRole("button", { name: "Copy token" }).click();
+  await expect(
+    result.getByRole("button", { name: "Copy token" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(result.getByRole("status")).toContainText("copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(raw);
   await expect(
@@ -69,7 +85,14 @@ test("keeps keyboard focus predictable when cancelling token actions and reports
   ).toBeFocused();
 
   await page.getByRole("button", { name: "Create API Token" }).click();
-  await page.getByLabel("Token name").fill("Unavailable token");
+  await name.fill("   ");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Enter a token name (1–100 characters).",
+  );
+  await expect(name).toBeFocused();
+
+  await name.fill("Unavailable token");
   await page.route("**/app/api/tokens", (route) =>
     route.fulfill({ status: 500, body: "internal error with private details" }),
   );
@@ -110,7 +133,10 @@ test("keeps keyboard focus predictable when cancelling token actions and reports
   await expect(page.getByText("private details")).toHaveCount(0);
 });
 
-test("revokes one token and leaves the others active", async ({ page }) => {
+test("revokes one token on a phone and leaves the others active", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/app/access");
   const doomed = page.getByRole("row", { name: /Seeded Doomed/ });
 
@@ -118,7 +144,11 @@ test("revokes one token and leaves the others active", async ({ page }) => {
   await expect(
     page.getByRole("group", { name: "Confirm revoking Seeded Doomed" }),
   ).toContainText("Revoke “Seeded Doomed”?");
-  await page.getByRole("button", { name: "Confirm revoke" }).click();
+  await expect(
+    page.getByRole("button", { name: "Confirm revoke" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("region", { name: "API Tokens" })).toBeFocused();
   await expect(page.getByRole("status")).toContainText(
     "Revoked “Seeded Doomed”.",
   );
