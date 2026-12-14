@@ -5,7 +5,7 @@ Run this in a disposable checkout with dependencies installed and no existing `.
 To test ingestion and both Reader endpoints together in an isolated Worker, run:
 
 ```sh
-pnpm test:development test/realistic-feed-polling.test.ts -t 'switches both'
+pnpm test:development test/feed-parser.test.ts -t 'switches both'
 ```
 
 ## Poll two full articles with a one-Item limit
@@ -66,7 +66,7 @@ The full Cloudflare Item explains why a shop can update one price without cleari
 On `/app/feeds/demo`, follow each hostname to its rule. Disable one and return to Feed detail to check its status. The one-Item demo above and the HTTP 403 demo below exercise skipped and failed outcomes. Verify the separate model inputs, both GReader endpoints and unchanged read and starred state with:
 
 ```sh
-pnpm test:development test/realistic-feed-polling.test.ts -t 'multi-domain|switches both'
+pnpm test:development test/feed-parser.test.ts -t 'multi-domain|switches both'
 ```
 
 ## Compare a retrieved article with a restricted page
@@ -101,7 +101,7 @@ The public Item should show a labeled summary. The restricted Item should still 
 The public page says the cache clears in 17 seconds. The excerpt omits that fact. Check that it reaches the model, while hidden text and page metadata do not:
 
 ```bash
-pnpm test:development test/realistic-feed-polling.test.ts -t 'downloaded article'
+pnpm test:development test/feed-parser.test.ts -t 'downloaded article'
 ```
 
 ## Switch both Reader endpoints manually

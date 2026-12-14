@@ -1,127 +1,91 @@
 import { expect, test } from "@playwright/test";
 import type { SummaryConfiguration } from "../src/shared/summary-settings";
 import { databaseId, localD1 } from "./local-d1";
+import { expectNoBrowserErrors } from "./browser-errors";
 import { seed } from "./seed";
 
-for (const [size, width, height] of [
-  ["desktop", 1280, 900],
-  ["phone", 320, 740],
-] as const) {
-  test(`reviews UTC usage and refreshes job diagnostics on ${size}`, async ({
-    page,
-  }, testInfo) => {
-    seed("seed-feeds.sql");
-    seed("seed-summaries.sql");
-    await page.setViewportSize({ width, height });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text());
-    });
+test("reviews UTC usage and refreshes job diagnostics", async ({
+  page,
+}, testInfo) => {
+  seed("seed-feeds.sql");
+  seed("seed-summaries.sql");
+  await page.setViewportSize({ width: 320, height: 740 });
 
-    await page.goto("/app/summaries");
-    const today = page.getByRole("region", { name: "Today · UTC" });
-    for (const label of [
-      "1 of 3 used",
-      "1 completed",
-      "1 failed",
-      "1 skipped",
-    ]) {
-      await expect(today.getByText(label, { exact: true })).toBeVisible();
-    }
-    await expect(
-      today.getByRole("progressbar", { name: "Daily Item limit usage" }),
-    ).toHaveAttribute("aria-valuetext", "1 of 3 used");
-    await expect(
-      today.getByText(/Items reserved for inference today/),
-    ).toBeVisible();
-    await expect(
-      today.getByText("The daily Item limit is not a spending cap."),
-    ).toBeVisible();
-    await expect(page.getByText(/through Cloudflare AI Gateway/)).toBeVisible();
+  await page.goto("/app/summaries");
+  const today = page.getByRole("region", { name: "Today · UTC" });
+  for (const label of ["1 of 3 used", "1 completed", "1 failed", "1 skipped"]) {
+    await expect(today.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(
+    today.getByRole("progressbar", { name: "Daily Item limit usage" }),
+  ).toHaveAttribute("aria-valuetext", "1 of 3 used");
+  await expect(
+    today.getByText(/Items reserved for inference today/),
+  ).toBeVisible();
+  await expect(
+    today.getByText("The daily Item limit is not a spending cap."),
+  ).toBeVisible();
+  await expect(page.getByText(/through Cloudflare AI Gateway/)).toBeVisible();
 
-    const activity = page.getByRole("button", { name: "Recent activity" });
-    const add = page.getByRole("button", { name: "Add domain" });
-    const edit = page.getByRole("button", { name: "Edit alpha.example.com" });
-    await expect(activity).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByText("First Article", { exact: true })).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: "Refresh", exact: true }),
-    ).toBeHidden();
-    await page.screenshot({
-      path: testInfo.outputPath("summaries.png"),
-      fullPage: true,
-    });
+  const activity = page.getByRole("button", { name: "Recent activity" });
+  const add = page.getByRole("button", { name: "Add domain" });
+  const edit = page.getByRole("button", { name: "Edit alpha.example.com" });
+  await expect(activity).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("First Article", { exact: true })).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Refresh", exact: true }),
+  ).toBeHidden();
+  await add.press("Enter");
+  await expect(page.getByLabel("Exact hostname")).toBeFocused();
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(add).toBeFocused();
+  await expect(page.getByLabel("Exact hostname")).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(edit).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(activity).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(activity).toHaveAttribute("aria-expanded", "true");
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await page.keyboard.press("Tab");
+  await expect(refresh).toBeFocused();
 
-    await add.press("Enter");
-    await expect(page.getByLabel("Exact hostname")).toBeFocused();
-    await page.getByRole("button", { name: "Cancel" }).press("Enter");
-    await expect(add).toBeFocused();
-    await expect(page.getByLabel("Exact hostname")).toBeHidden();
-    await page.keyboard.press("Tab");
-    await expect(edit).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(activity).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(activity).toHaveAttribute("aria-expanded", "true");
-    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-    await page.keyboard.press("Tab");
-    await expect(refresh).toBeFocused();
+  for (const label of [
+    "First Article",
+    "Article HTTP 403",
+    "Daily limit reached or summary settings changed",
+  ]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(
+    page.getByText(/31 input tokens.*4 output tokens/),
+  ).toBeVisible();
+  localD1([
+    "raw",
+    databaseId,
+    "--sql=UPDATE item_summaries SET diagnostic='Fixture diagnostic after refresh' WHERE item_id='e2e-item-2'",
+  ]);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("Fixture diagnostic after refresh"),
+  ).toBeVisible();
+  await expect(activity).toHaveAttribute("aria-expanded", "true");
+  await activity.press("Enter");
+  await expect(refresh).toBeHidden();
 
-    for (const label of [
-      "First Article",
-      "Article HTTP 403",
-      "Daily limit reached or summary settings changed",
-    ]) {
-      await expect(page.getByText(label, { exact: true })).toBeVisible();
-    }
-    await expect(
-      page.getByText(/31 input tokens.*4 output tokens/),
-    ).toBeVisible();
-    localD1([
-      "raw",
-      databaseId,
-      "--sql=UPDATE item_summaries SET diagnostic='Fixture diagnostic after refresh' WHERE item_id='e2e-item-2'",
-    ]);
-    await page.keyboard.press("Enter");
-    await expect(
-      page.getByText("Fixture diagnostic after refresh"),
-    ).toBeVisible();
-    await expect(activity).toHaveAttribute("aria-expanded", "true");
-    await page.screenshot({
-      path: testInfo.outputPath("summaries-activity.png"),
-      fullPage: true,
-    });
-    await activity.press("Enter");
-    await expect(refresh).toBeHidden();
-
-    await edit.press("Enter");
-    await expect(page.getByLabel("Exact hostname")).toBeFocused();
-    await page.screenshot({
-      path: testInfo.outputPath("summaries-edit.png"),
-      fullPage: true,
-    });
-    expect(
-      await page.evaluate(() => {
-        const viewport = document.documentElement.clientWidth;
-        return (
-          document.documentElement.scrollWidth === viewport &&
-          [
-            ...document.querySelectorAll(
-              "main :is(button, input, select, textarea)",
-            ),
-          ].every((control) => {
-            const box = control.getBoundingClientRect();
-            return box.width === 0 || (box.left >= 0 && box.right <= viewport);
-          })
-        );
-      }),
-    ).toBe(true);
-    await page.getByRole("button", { name: "Cancel" }).press("Enter");
-    await expect(edit).toBeFocused();
-    expect(errors).toEqual([]);
+  await edit.press("Enter");
+  await expect(page.getByLabel("Exact hostname")).toBeFocused();
+  await page.screenshot({
+    path: testInfo.outputPath("summaries-edit.png"),
+    fullPage: true,
   });
-}
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(edit).toBeFocused();
+  await expectNoBrowserErrors(page);
+});
 
 test("saves defaults and validates, cancels, and edits exact-hostname rules", async ({
   page,

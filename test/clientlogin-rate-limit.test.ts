@@ -1,13 +1,6 @@
 import { env } from "cloudflare:workers";
-import {
-  createExecutionContext,
-  waitOnExecutionContext,
-} from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import worker from "../src/index";
-import { apiTokens, users } from "../src/db/schema";
-import { sha256 } from "../src/lib/crypto";
-import { getDb } from "../src/lib/db";
+import { fetchApi, resetDashboard, seedToken } from "./fixtures/api";
 
 const TOKEN = "rate-limit-test-token";
 
@@ -18,52 +11,24 @@ async function login(
   ip: string | null = "192.0.2.37",
   path = "/accounts/ClientLogin",
 ) {
-  const headers = new Headers({
-    "Content-Type": "application/x-www-form-urlencoded",
-  });
-
+  const headers = new Headers();
   if (ip !== null) {
     headers.set("CF-Connecting-IP", ip);
   }
-
-  const request = new Request(`http://localhost${path}`, {
-    method: "POST",
-    headers,
-    body: new URLSearchParams({ Email: "user@example.com", Passwd: token }),
-  });
-
-  const context = createExecutionContext();
-
-  const response = await worker.fetch(
-    request,
+  return fetchApi(
+    path,
+    {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ Email: "user@example.com", Passwd: token }),
+    },
     { ...env, LOGIN_RATE_LIMITER: limiter },
-    context,
   );
-
-  await waitOnExecutionContext(context);
-
-  return response;
 }
 
-// A real stored hash ensures limiter decisions are tested around actual authentication.
 beforeEach(async () => {
-  await env.DB.exec("DELETE FROM api_tokens");
-  const db = getDb(env.DB);
-  await db
-    .insert(users)
-    .values({
-      id: "limiter-user",
-      email: "user@example.com",
-      createdAt: Date.now(),
-    })
-    .onConflictDoNothing();
-  await db.insert(apiTokens).values({
-    id: "limiter-token",
-    userId: "limiter-user",
-    name: "Limiter test",
-    tokenHash: await sha256(TOKEN),
-    createdAt: Date.now(),
-  });
+  await resetDashboard();
+  await seedToken(TOKEN);
 });
 
 describe("ClientLogin native limiter", () => {
@@ -98,11 +63,7 @@ describe("ClientLogin native limiter", () => {
     "still rejects an %s API Token after an allow decision",
     async (kind) => {
       if (kind === "revoked") {
-        await env.DB.prepare(
-          "UPDATE api_tokens SET revoked_at = ? WHERE id = ?",
-        )
-          .bind(Date.now(), "limiter-token")
-          .run();
+        await env.DB.exec("UPDATE api_tokens SET revoked_at = 1");
       }
 
       const limit = vi

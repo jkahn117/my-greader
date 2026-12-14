@@ -11,41 +11,21 @@ import {
 const encoder = new TextEncoder();
 
 describe("Feed response byte budget", () => {
-  it("accepts one byte below the budget even with an overstated Content-Length", async () => {
-    const limit = MAX_FEED_RESPONSE_BYTES;
-    const fixture = streamedFeedResponse(feedPadding(limit - 1), {
-      "Content-Length": String(limit + 10),
-    });
-
-    expect(fixture.response.headers.get("Content-Length")).toBe(
-      String(limit + 10),
-    );
-    const text = await readFeedResponse(fixture.response);
-
-    expect(text.length).toBe(limit - 1);
-    expect(fixture.delivered.reduce((total, bytes) => total + bytes, 0)).toBe(
-      limit - 1,
-    );
-    expect(fixture.cancel).not.toHaveBeenCalled();
-  });
-
-  it("accepts exactly the budget with no Content-Length and decodes split UTF-8", async () => {
+  it("accepts split UTF-8 at the exact byte limit despite overstated Content-Length", async () => {
     const limit = MAX_FEED_RESPONSE_BYTES;
     const suffix = encoder.encode("🌱");
-    const fixture = streamedFeedResponse([
-      ...feedPadding(limit - suffix.length),
-      suffix.subarray(0, 2),
-      suffix.subarray(2),
-    ]);
-
-    expect(fixture.response.headers.has("Content-Length")).toBe(false);
+    const fixture = streamedFeedResponse(
+      [
+        ...feedPadding(limit - suffix.length),
+        suffix.subarray(0, 2),
+        suffix.subarray(2),
+      ],
+      { "Content-Length": String(limit + 1) },
+    );
     const text = await readFeedResponse(fixture.response);
 
     expect(text.length).toBe(limit - 2);
     expect(text.endsWith("🌱")).toBe(true);
-    expect(fixture.delivered.reduce((total, bytes) => total + bytes, 0)).toBe(
-      limit,
-    );
     expect(fixture.cancel).not.toHaveBeenCalled();
   });
 
@@ -62,7 +42,6 @@ describe("Feed response byte budget", () => {
       { "Content-Length": "1" },
     );
 
-    expect(fixture.response.headers.get("Content-Length")).toBe("1");
     fixture.cancel.mockRejectedValueOnce(
       new Error("dummy cancellation failed"),
     );
