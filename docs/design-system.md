@@ -2,6 +2,16 @@
 
 The [dashboard shell](../src/client/components/shell.tsx) owns the header, content width, and gutters. Both the header and page content use `dashboard-container`: a 66 rem maximum width, with 16 px gutters on phones and 24 px from Tailwind's `sm` breakpoint. Pages supply their own labels, data, and actions.
 
+## Summaries forms
+
+[Summaries](../src/client/routes/summaries.tsx) uses `PageHeading` and `SectionHeading` above flat, divided sections. UTC usage shows reservations against the saved limit. Completed, failed, and skipped jobs appear as separate outcome counts. The spending warning stays visible when Recent activity is closed.
+
+[FormField](../src/client/components/ui/form-field.tsx) pairs each label and hint with a native `Input`, `NativeSelect`, or `Textarea`. Use `Switch` for on and off settings. It submits as a checkbox and toggles with Space. Model and limit sit side by side on wider screens and stack on phones. The prompt spans both columns.
+
+The primary `Button` saves. Outline buttons add a domain, cancel a draft, or refresh activity. The link variant edits an existing domain, and `Badge` identifies rule and job states in text. Keep validation next to the submitted form. The inline domain editor focuses the hostname when it opens and returns focus to its action on cancel.
+
+`Collapsible` keeps the activity list, diagnostics, and Refresh out of the default view. Its full-width trigger takes focus with Tab and opens or closes with Enter or Space.
+
 ## Tokens
 
 [styles.css](../src/styles.css) extends the Tailwind v4 theme. Use the role utilities instead of hard-coding colors in a route.
