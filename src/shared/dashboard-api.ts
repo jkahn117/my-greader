@@ -6,6 +6,23 @@
  * physical rows or credentials.
  */
 
+export interface ReaderResponse {
+  items: Array<ReaderItem>;
+  continuation?: string;
+}
+
+export interface ReaderItem {
+  id: string;
+  title: string | null;
+  feedTitle: string | null;
+  publishedAt: number | null;
+  author: string | null;
+  url: string | null;
+  /** Untrusted Feed HTML, not a generated summary. Sanitize before rendering. */
+  content: string | null;
+  isRead: boolean;
+}
+
 /** Breakdown of feeds needing attention, by evidence kind. */
 export interface AttentionSummary {
   /** Rate-limited + failing + auto-deactivated; excludes manual pauses. */

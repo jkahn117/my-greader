@@ -58,10 +58,15 @@ export function AppHeader() {
           </span>
           My GReader
         </div>
-        <nav
-          aria-label="Dashboard"
-          className="flex flex-1 items-center justify-between gap-1"
-        >
+        <nav aria-label="Dashboard" className="flex flex-1 items-center gap-1">
+          <Button asChild variant="ghost" size="sm" className="px-1.5 sm:px-3">
+            <Link
+              to="/reader"
+              className="aria-[current=page]:font-semibold aria-[current=page]:text-primary"
+            >
+              Reader
+            </Link>
+          </Button>
           <Button asChild variant="ghost" size="sm" className="px-1.5 sm:px-3">
             <Link
               to="/overview"
@@ -77,7 +82,7 @@ export function AppHeader() {
                 variant="ghost"
                 size="sm"
                 data-active={inSettings || undefined}
-                className="gap-1 has-[>svg]:px-1.5 data-active:text-primary data-[state=open]:bg-accent sm:gap-1.5 sm:has-[>svg]:px-2.5"
+                className="ml-auto gap-1 has-[>svg]:px-1.5 data-active:text-primary data-[state=open]:bg-accent sm:gap-1.5 sm:has-[>svg]:px-2.5"
               >
                 Settings
                 <ChevronDown aria-hidden="true" />

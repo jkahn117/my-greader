@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { items, subscriptions, users } from "../src/db/schema";
+import { items, itemState, subscriptions, users } from "../src/db/schema";
+import type { ReaderResponse } from "../src/shared/dashboard-api";
 import { getDb } from "../src/lib/db";
 import { fetchApi, resetDashboard, seedFeed, seedToken } from "./fixtures/api";
 
@@ -342,6 +343,98 @@ describe("Stream selectors", () => {
 const unread = `stream/contents?xt=${READ}`;
 const starred = `stream/contents?s=${STARRED}`;
 
+const reader = "/app/api/reader";
+
+function saveRead(itemId: string, isRead: boolean) {
+  return fetchApi(reader + "/read", {
+    method: "POST",
+    headers: { Origin: "http://localhost", "Content-Type": "application/json" },
+    body: JSON.stringify({ itemId, isRead }),
+  });
+}
+
+describe("dashboard Reader", () => {
+  it("syncs explicit read changes with Current without changing stars", async () => {
+    const id = await seedItem(await seedFeed({ title: "Example" }));
+    await mutate("edit-tag", { i: id, a: STARRED });
+    expect(await (await fetchApi(reader)).json()).toMatchObject({
+      items: [
+        { id, feedTitle: "Example", content: "<p>Body 1</p>", isRead: false },
+      ],
+    });
+    expect(await get(unread)).toMatchObject({ items: [{ id: ITEM + id }] });
+
+    const receipt = env.DB.prepare(
+      "SELECT read_at FROM item_state WHERE item_id = ?",
+    ).bind(id);
+    expect(await (await saveRead(id, true)).json()).toEqual({ isRead: true });
+    expect(await receipt.first("read_at")).toBeGreaterThan(0);
+    expect(await get(starred)).toMatchObject({
+      items: [{ id: ITEM + id, categories: [READING_LIST, READ, STARRED] }],
+    });
+    await mutate("edit-tag", { i: id, r: READ });
+    expect(await (await fetchApi(reader)).json()).toMatchObject({
+      items: [{ id, isRead: false }],
+    });
+    await mutate("edit-tag", { i: id, a: READ });
+    expect(await (await fetchApi(reader)).json()).toMatchObject({
+      items: [{ id, isRead: true }],
+    });
+    expect(await (await saveRead(id, false)).json()).toEqual({ isRead: false });
+    expect(await receipt.first("read_at")).toBeNull();
+    expect(await get(starred)).toMatchObject({
+      items: [{ id: ITEM + id, categories: [READING_LIST, STARRED] }],
+    });
+    await mutate("edit-tag", { i: id, r: STARRED });
+    expect((await saveRead(id, true)).status).toBe(404);
+  });
+
+  it("keeps older stars accessible across a tied publication date", async () => {
+    const feed = await seedFeed();
+    const form = new URLSearchParams({ a: STARRED });
+    for (let i = 1; i <= 11; i++) {
+      form.append("i", await seedItem(feed, i, 1_700_000_000_000));
+    }
+    await mutate("edit-tag", form);
+    const first = await (await fetchApi(reader)).json<ReaderResponse>();
+    expect(first.items).toHaveLength(10);
+    expect(first.continuation).toBeTruthy();
+    const next = await fetchApi(reader + "?continuation=" + first.continuation);
+    expect(await next.json()).toMatchObject({
+      items: [{ title: "Article 1" }],
+    });
+  });
+
+  it("rejects cross-origin, non-JSON and malformed read changes", async () => {
+    const path = reader + "/read";
+    const method = "POST";
+    const headers = {
+      Origin: "http://localhost",
+      "Content-Type": "application/json",
+    };
+    const body = JSON.stringify({ itemId: "1", isRead: "false" });
+    expect(
+      (
+        await fetchApi(path, {
+          method,
+          headers: { ...headers, Origin: "https://other.example" },
+          body,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetchApi(path, {
+          method,
+          headers: { Origin: headers.Origin },
+          body,
+        })
+      ).status,
+    ).toBe(415);
+    expect((await fetchApi(path, { method, headers, body })).status).toBe(400);
+  });
+});
+
 describe("edit-tag", () => {
   it("removes a full tag ID from unread and restores it on unmark", async () => {
     const id = await seedItem(await seedFeed());
@@ -504,6 +597,27 @@ it("isolates Subscriptions, Items, and Item State between Users sharing a Feed",
   expect(
     await get(`stream/items/contents?i=${privateId}`, OTHER_TOKEN),
   ).toMatchObject({ items: [] });
+
+  const theirs = await seedItem(feedId, 3);
+  await db.insert(itemState).values(
+    [shared, theirs].map((itemId) => ({
+      itemId,
+      userId: "other",
+      isStarred: 1,
+      isRead: 0,
+    })),
+  );
+  expect((await saveRead(shared, true)).status).toBe(200);
+  expect(await (await fetchApi(reader)).json()).toMatchObject({
+    items: [{ id: shared, isRead: true }],
+  });
+  expect((await saveRead(theirs, true)).status).toBe(404);
+  expect(await get(unread, OTHER_TOKEN)).toMatchObject({
+    items: [{ id: ITEM + theirs }, { id: ITEM + shared }],
+  });
+  await mutate("subscription/edit", { ac: "unsubscribe", s: "feed/" + feedId });
+  expect(await (await fetchApi(reader)).json()).toEqual({ items: [] });
+  expect((await saveRead(shared, false)).status).toBe(404);
 });
 
 describe("GReader request validation", () => {

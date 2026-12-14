@@ -62,6 +62,20 @@
 }
 
 /* Apply background + text defaults to the page */
+@layer components {
+  /* Feed markup has no dashboard classes. Restore the article's reading rhythm. */
+  .reader-content {
+    @apply text-base leading-relaxed sm:text-[17px] sm:leading-7;
+    :where(p, ul, ol, blockquote, pre, hr) { @apply my-4; }
+    :where(h1, h2, h3, h4, h5, h6) { @apply mt-6 mb-2 text-lg font-semibold; }
+    a { @apply text-primary underline underline-offset-2; }
+    ul { @apply list-disc pl-6; }
+    ol { @apply list-decimal pl-6; }
+    blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
+    pre { @apply overflow-x-auto rounded-md bg-muted p-3 text-sm; }
+  }
+}
+
 @layer base {
   *, ::before, ::after {
     border-color: var(--color-border);
