@@ -22,6 +22,11 @@ export interface ItemStateModule {
     itemIds: Array<string>;
     changes: ItemStateUpdate;
   }): Promise<Array<UpdatedItem>>;
+  setStarredItemRead(
+    userId: string,
+    itemId: string,
+    isRead: boolean,
+  ): Promise<boolean>;
   markAllRead(params: {
     userId: string;
     scope: StreamScope;
@@ -174,5 +179,25 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
     return result.meta.changes ?? 0;
   }
 
-  return { update, markAllRead };
+  /** A stale Reader page must not change an Item after unstar or unsubscribe. */
+  async function setStarredItemRead(
+    userId: string,
+    itemId: string,
+    isRead: boolean,
+  ) {
+    const result = await dbBinding
+      .prepare(`
+      UPDATE item_state SET is_read = ?, read_at = ?
+      WHERE user_id = ? AND item_id = ? AND is_starred = 1
+        AND EXISTS (
+          SELECT 1 FROM items i JOIN subscriptions s ON s.feed_id = i.feed_id
+          WHERE i.id = item_state.item_id AND s.user_id = item_state.user_id
+        )
+    `)
+      .bind(isRead ? 1 : 0, isRead ? Date.now() : null, userId, itemId)
+      .run();
+    return result.meta.changes === 1;
+  }
+
+  return { update, markAllRead, setStarredItemRead };
 }

@@ -36,9 +36,13 @@ Use Tailwind's 4 px spacing scale, its sans-serif defaults, and tabular numbers,
 
 ## Header behavior
 
-Tab reaches Overview and then Settings. Enter, Space, or Down Arrow opens Settings. Use the arrow keys to move between Feeds, Summaries, and Access, then Enter to follow a link. Escape closes the menu and returns focus to Settings. Clicking outside or navigating also closes the menu. Links to the current page expose `aria-current="page"`.
+Tab reaches Reader, Overview, then Settings. Enter, Space, or Down Arrow opens Settings. Use the arrow keys to move between Feeds, Summaries, and Access, then Enter to follow a link. Escape closes the menu and returns focus to Settings. Clicking outside or navigating also closes the menu. Links to the current page expose `aria-current="page"`.
 
 The header can wrap when space is tight. The menu aligns to the right and stays within the viewport. It scrolls if the viewport is too short to show all three choices. Sign out remains available below the page content.
+
+## Reader
+
+Reader pairs a scrollable Starred list with a white reading pane. Violet marks the selected Item, while semibold titles distinguish unread Items. On phones, **All starred items** returns to the list. The article keeps the dashboard typeface and uses larger body text on wider screens.
 
 ## Responsive tables and statuses
 

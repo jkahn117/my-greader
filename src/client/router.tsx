@@ -10,12 +10,14 @@ import type {
   FeedsResponse,
   OverviewPanelsResponse,
   OverviewResponse,
+  ReaderResponse,
   ReadingResponse,
   TokensResponse,
 } from "../shared/dashboard-api";
 import { apiGet, ApiError } from "./lib/api";
 import type { SummaryConfiguration } from "../shared/summary-settings";
 import { SummariesPage } from "./routes/summaries";
+import { ReaderPage } from "./routes/reader";
 import { Shell } from "./components/shell";
 import {
   OverviewError,
@@ -41,7 +43,25 @@ const rootRoute = createRootRoute({ component: Shell });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  beforeLoad: () => redirect({ to: "/overview", throw: true }),
+  beforeLoad: () => redirect({ to: "/reader", throw: true }),
+});
+
+const readerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reader",
+  // Each visit starts a fresh list, including changes synced by native clients.
+  gcTime: 0,
+  loader: {
+    staleReloadMode: "blocking",
+    handler: () => apiGet<ReaderResponse>("/app/api/reader"),
+  },
+  pendingComponent: () => <p>Loading starred items…</p>,
+  errorComponent: () => (
+    <p role="alert">Could not load starred items. Reload to try again.</p>
+  ),
+  component: function Reader() {
+    return <ReaderPage data={readerRoute.useLoaderData()} />;
+  },
 });
 
 const overviewRoute = createRoute({
@@ -156,6 +176,7 @@ const accessRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  readerRoute,
   overviewRoute,
   feedsRoute,
   feedDetailRoute,

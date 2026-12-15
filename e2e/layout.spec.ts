@@ -11,15 +11,16 @@ test("navigates Settings by keyboard on a phone", async ({
   await page.setViewportSize({ width, height });
 
   await page.goto("/app");
-  await expect(page).toHaveURL(/\/app\/overview$/);
+  await expect(page).toHaveURL(/\/app\/reader$/);
   const nav = page.getByRole("navigation", { name: "Dashboard" });
+  const reader = nav.getByRole("link", { name: "Reader" });
   const overview = nav.getByRole("link", { name: "Overview", exact: true });
   const settings = nav.getByRole("button", { name: "Settings" });
   const menu = page.getByRole("menu", { name: "Settings" });
   const feeds = menu.getByRole("menuitem", { name: "Feeds" });
 
-  await expect(nav.getByRole("link")).toHaveCount(1);
-  await expect(overview).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link")).toHaveCount(2);
+  await expect(reader).toHaveAttribute("aria-current", "page");
   await expect(overview).toBeInViewport({ ratio: 1 });
   await expect(settings).toBeInViewport({ ratio: 1 });
   await expect(settings).toHaveAttribute("aria-expanded", "false");
@@ -28,6 +29,8 @@ test("navigates Settings by keyboard on a phone", async ({
   );
   await expect(page.getByRole("menuitem")).toHaveCount(0);
 
+  await page.keyboard.press("Tab");
+  await expect(reader).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(overview).toBeFocused();
   await page.keyboard.press("Tab");

@@ -1,3 +1,4 @@
+import { readerHandler } from "./reader";
 import { coverage, summaryHandler } from "./summary-settings";
 import { exports } from "cloudflare:workers";
 import { Hono } from "hono";
@@ -59,6 +60,7 @@ import type { Variables } from "../types/context";
 
 const handler = new Hono<{ Bindings: Env; Variables: Variables }>();
 handler.route("/app/api/summaries", summaryHandler);
+handler.route("/app/api/reader", readerHandler);
 
 const READING_WINDOW_PARAMS = ["7", "14", "30"] as const;
 

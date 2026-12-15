@@ -100,8 +100,9 @@ Open **Settings → Access** to create or revoke an API Token. Copy the token wh
 
 ### 5. Use the dashboard
 
-Visit `https://reader.example.com/app` and sign in through Cloudflare Access. The dashboard opens on **Overview**. Follow **View activity** for reading metrics, or open **Settings** for Feeds, Summaries, and Access.
+Visit `https://reader.example.com/app` and sign in through Cloudflare Access. The dashboard opens on **Reader**. Choose **Overview** and then **View activity** for reading metrics, or open **Settings** for Feeds, Summaries, and Access.
 
+- **Reader** (`/app/reader`): Star an article in Current and sync to see it here. Choose **Open original** to visit the publisher. **Mark as read** and **Mark as unread** sync with Current without removing the star. Opening an article or choosing **Next** leaves its read state alone.
 - **Overview** (`/app/overview`): Item and marked-read summaries, Feed health, latest Cycle Run lifecycle, and needs-attention links. Optional Analytics Engine data adds a 30-day trend.
 - **Feeds** (`/app/feeds`): filter Subscriptions, import OPML, and start normal or forced polling. Open a Feed for its health, deactivate/reactivate controls, and paginated durable attempt history with attributed Items.
 - **Activity** (`/app/reading`): marked-read metrics over 7, 14, or 30 display-timezone calendar days. These describe current Item State and server receipt times, not reading sessions or time spent reading.
