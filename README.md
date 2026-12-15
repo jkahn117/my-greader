@@ -114,20 +114,38 @@ The former server-rendered `/app/metrics` and `/app/timeline` pages and top-leve
 
 ### Set up the GitHub release environment
 
-Complete the fresh deployment first. Keep the existing Worker and Workflow names, D1 UUID, and Worker secrets. The release workflow will not create missing bindings or apply migrations.
+PR checks need no Cloudflare credentials. Configure GitHub once before the first manual release of an existing Worker. For a new installation, finish [Fresh deployment](#fresh-deployment) first. The workflow does not provision missing resources or apply migrations.
 
-In **Settings → Environments**, create `production` and restrict its deployment branches to `main`. If your GitHub plan supports required reviewers for this repository, you can require approval before the release job starts. Add these credentials as secrets on `production`, not as repository-wide secrets:
+1. In the Cloudflare dashboard, confirm the production account ID and the UUID of the D1 database bound to the Worker. Compare them with `CF_ACCOUNT_ID` and `DB.id` in [cloudflare.config.ts](cloudflare.config.ts). Resolve any mismatch before continuing.
+2. In **My Profile → API Tokens**, [create two tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/). Limit both to the production account. Cloudflare shows each token only once.
+   - For the migration check, select **Start from scratch** and grant **Account → D1 → Read**. The check only reads filenames from `d1_migrations`.
+   - For deployment, start with **Edit Cloudflare Workers** and restrict zone access to the zone that serves the Worker hostname. Review the [template permissions](https://developers.cloudflare.com/fundamentals/api/reference/template/). This project does not use KV or R2, so remove those write permissions. Do not grant D1 Write.
+3. In the GitHub repository, open **Settings → Environments → New environment**. Enter `production` and select **Configure environment**.
+4. Under **Deployment branches and tags**, choose **Selected branches and tags**. Add a **Branch** rule for exactly `main`. Do not add a tag rule. If you want a separate approval before deployment, enable **Required reviewers** where available and select a reviewer who can approve the run.
+5. On the same `production` page, add the first three entries under **Environment secrets** and the last under **Environment variables**. Do not use repository-wide secrets.
 
-- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account that owns the Worker and D1 database. It must match `CF_ACCOUNT_ID` in the Worker config.
-- `CLOUDFLARE_D1_READ_TOKEN`: a token with **D1 Read** scoped to that account. The migration check uses this token for a single `SELECT`.
-- `CLOUDFLARE_API_TOKEN`: a separate token for deployment. Start with Cloudflare's **Edit Cloudflare Workers** template, scoped to the target account and zone. The token needs access to the existing Worker, its triggers, and its custom domain. This workflow does not apply D1 migrations, so it does not need D1 Write.
+| Name | GitHub setting | Value |
+| --- | --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | Production account ID |
+| `CLOUDFLARE_D1_READ_TOKEN` | Secret | D1 read token |
+| `CLOUDFLARE_API_TOKEN` | Secret | Worker deployment token |
+| `CLOUDFLARE_D1_DATABASE_ID` | Variable | Production D1 UUID, not the database name |
 
-Add the environment variable `CLOUDFLARE_D1_DATABASE_ID` under **Environment variables** in the same GitHub environment. Set it to the existing database UUID, not its name. The release checks this UUID against the built Worker's `DB` binding before the query.
+Leave `CF_ACCESS_AUD`, `CF_ACCESS_ISSUER`, and the optional analytics token `CF_API_TOKEN` on the Worker. Do not copy them into GitHub or reuse the analytics token for deployment.
+
+From the repository checkout, verify the names without printing values or starting a release:
+
+```bash
+gh secret list --env production --json name
+gh variable list --env production --json name
+```
+
+Check that each name appears in the correct list. These commands do not verify token permissions. **Run workflow** on `main` is a real release, not a dry run.
 
 ### Release from `main`
 
 1. In **Actions → Checks**, select **Run workflow**, choose `main`, then select **Run workflow** again. Pull requests to `next` and `main`, and manual runs on other branches, run the local checks but cannot enter the release job. Put schema changes in new `drizzle/*.sql` files. Do not edit, rename, or delete files already in the target branch.
-2. Open the run. If the check reports pending D1 migrations, follow the next section. Pending migrations block the release, not the PR. If the check cannot confirm the target or history, fix the cause before trying again. Do not bypass the check or rewrite `d1_migrations` to make it pass.
+2. Open the run. If the release job awaits approval, have a reviewer approve it. If the check reports pending D1 migrations, follow the next section. Pending migrations block the release, not the PR. If the check cannot confirm the target or history, fix the cause before trying again. Do not bypass the check or rewrite `d1_migrations` to make it pass.
 3. When the history is current, the release job deploys the same build that passed Playwright, without building again. Confirm Access login and Current sync after deployment. Keep the hostname-wide Access application and scope bypass policies to the reader routes, never `/api/*` or `/app/api/*`.
 
 Use `gh run list --workflow checks.yml --limit 10` to find a run. Read its output with `gh run view <run-id> --log`.
