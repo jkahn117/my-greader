@@ -26,7 +26,7 @@ import {
   nullable,
   safeParse,
 } from "valibot";
-import { articleUrl } from "../feed/summaries";
+import { articleUrl } from "../feed/article";
 import { summaryModels, promptBytes } from "../shared/summary-settings";
 import type { SummaryConfiguration } from "../shared/summary-settings";
 import type { Variables } from "../types/context";

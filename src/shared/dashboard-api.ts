@@ -18,9 +18,14 @@ export interface ReaderItem {
   publishedAt: number | null;
   author: string | null;
   url: string | null;
-  /** Untrusted Feed HTML, not a generated summary. Sanitize before rendering. */
-  content: string | null;
   isRead: boolean;
+}
+
+/** Both bodies are untrusted HTML. Sanitize before rendering either one. */
+export interface ReaderItemResponse {
+  feedContent: string | null;
+  fullText: string | null;
+  fullTextPending: boolean;
 }
 
 /** Breakdown of feeds needing attention, by evidence kind. */

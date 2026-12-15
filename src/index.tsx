@@ -6,6 +6,11 @@ import { observabilityMiddleware } from "./middleware/observability";
 import { greader } from "./handlers/greader";
 import { dashboardHandler } from "./handlers/dashboard";
 import { tokensApiHandler } from "./handlers/tokens_api";
+import { consumeFullText } from "./feed/full-text-jobs";
+import {
+  FULL_TEXT_QUEUE_NAME,
+  SUMMARY_QUEUE_NAME,
+} from "./feed/item-queue-names";
 import { consumeSummaries } from "./feed/summary-jobs";
 import { scheduled } from "./handlers/cron";
 import { FeedPollingWorkflow } from "./workflows/feed_polling";
@@ -61,7 +66,17 @@ app.get("/", (c) => c.redirect("/app"));
 // Workers module export — fetch handler + scheduled cron handler + Workflow class
 export default {
   fetch: app.fetch.bind(app),
-  queue: consumeSummaries,
+  // Both queues carry plain Item IDs. Only the queue name selects the processor.
+  queue(batch: MessageBatch<unknown>, env: Env) {
+    switch (batch.queue) {
+      case SUMMARY_QUEUE_NAME:
+        return consumeSummaries(batch, env);
+      case FULL_TEXT_QUEUE_NAME:
+        return consumeFullText(batch, env);
+      default:
+        throw new Error(`No Item consumer configured for queue ${batch.queue}`);
+    }
+  },
   scheduled(
     event: Pick<ScheduledController, "cron">,
     env: Parameters<typeof scheduled>[1],

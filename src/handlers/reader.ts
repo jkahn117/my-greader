@@ -13,7 +13,10 @@ import {
 import { createItemStateModule } from "../feed/item-state";
 import { createStreamModule } from "../feed/stream";
 import { decodeContinuation } from "../lib/crypto";
-import type { ReaderResponse } from "../shared/dashboard-api";
+import type {
+  ReaderItemResponse,
+  ReaderResponse,
+} from "../shared/dashboard-api";
 import type { Variables } from "../types/context";
 import { dashboardJson } from "./dashboard-json";
 
@@ -26,12 +29,13 @@ readerHandler.use("*", ...dashboardJson);
 const continuationToken = optional(
   pipe(string(), maxLength(256), regex(/^[\w-]+$/)),
 );
+const readerItemId = pipe(string(), minLength(1), maxLength(128));
 const readChange = strictObject({
-  itemId: pipe(string(), minLength(1), maxLength(128)),
+  itemId: readerItemId,
   isRead: boolean(),
 });
 
-/** Use the same starred Stream as Current, but always return the original Feed body. */
+/** Paginate starred metadata. Bodies are loaded only for the selected Item. */
 readerHandler.get("/", async (c) => {
   const token = safeParse(continuationToken, c.req.query("continuation"));
   if (!token.success) {
@@ -45,29 +49,34 @@ readerHandler.get("/", async (c) => {
     return c.json({ error: "Invalid continuation" }, 400);
   }
 
-  const { page, continuation } = await createStreamModule(c.env.DB).queryPage({
-    userId: c.get("userId"),
-    scope: { type: "starred", value: null },
-    excludeRead: false,
-    newerThan: null,
-    cursor,
-    limit: 10,
-  });
+  const { page, continuation } = await createStreamModule(
+    c.env.DB,
+  ).queryStarredPage(c.get("userId"), cursor, 10);
   const response: ReaderResponse = {
-    items: page.map(({ item, feedTitle, isRead }) => ({
-      id: item.id,
-      title: item.title,
-      feedTitle,
-      publishedAt: item.publishedAt,
-      author: item.author,
-      url: item.url,
-      content: item.content,
-      isRead: isRead === 1,
-    })),
+    items: page.map((item) => ({ ...item, isRead: item.isRead === 1 })),
+    continuation,
   };
-  if (continuation) {
-    response.continuation = continuation;
+  return c.json(response);
+});
+
+/** Send only renderable body choices and a quiet pending state, never job diagnostics. */
+readerHandler.get("/items/:itemId", async (c) => {
+  const id = safeParse(readerItemId, c.req.param("itemId"));
+  if (!id.success) {
+    return c.json({ error: "Invalid Item ID" }, 400);
   }
+  const item = await createStreamModule(c.env.DB).queryStarredItem(
+    c.get("userId"),
+    id.output,
+  );
+  if (!item) {
+    return c.json({ error: "Starred Item not found" }, 404);
+  }
+  const response: ReaderItemResponse = {
+    feedContent: item.feedContent,
+    fullText: item.status === "completed" ? item.fullText : null,
+    fullTextPending: item.status === "pending" || item.status === "processing",
+  };
   return c.json(response);
 });
 

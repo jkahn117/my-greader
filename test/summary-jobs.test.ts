@@ -7,6 +7,7 @@ import {
   processSummary,
 } from "../src/feed/summary-jobs";
 import { feeds, items, itemSummaries, summaryRules } from "../src/db/schema";
+import { extractArticle } from "../src/feed/article-extraction";
 import { extractReadableContent } from "../src/lib/readability";
 import { getDb } from "../src/lib/db";
 import { logger } from "../src/lib/logger";
@@ -112,7 +113,7 @@ it("retries temporary page failures without reserving and rejects malformed mode
       Date.now,
       async () => new Response(null, { status: 503 }),
     ),
-  ).toBe(true);
+  ).toBe("retry");
   expect(await stored()).toMatchObject({
     status: "pending",
     reserved_at: null,
@@ -455,7 +456,7 @@ it("keeps one reservation across retries, counts failure, and stops after three 
   });
   for (const attempt of [0, 1, 2, 3]) {
     expect(await processSummary(env, first, run, () => now + attempt)).toBe(
-      attempt < 2,
+      attempt < 2 ? "retry" : "ack",
     );
   }
   expect(run).toHaveBeenCalledTimes(3);
@@ -511,7 +512,7 @@ it("stops after a final expired claim and does not retry a permanent rejection",
     attempts: 3,
     reserved_at: null,
   });
-  expect(await processSummary(env, second, run)).toBe(false);
+  expect(await processSummary(env, second, run)).toBe("ack");
   expect(await stored(second)).toMatchObject({
     status: "failed",
     attempts: 1,
@@ -555,7 +556,7 @@ it("reports insufficient gateway credits without retrying or leaking provider te
     await processSummary(env, first, async () => {
       throw new Error("AiGatewayError: 2052: PRIVATE");
     }),
-  ).toBe(false);
+  ).toBe("ack");
   expect(await stored()).toMatchObject({
     status: "failed",
     diagnostic: "AI inference failed: Insufficient AI Gateway credits (2052)",
@@ -566,7 +567,7 @@ it("stops on model deprecation without an HTTP status and reports it in Recent a
   const run = vi.fn(async () => {
     throw new Error("5028: PRIVATE provider content");
   });
-  expect(await processSummary(env, first, run)).toBe(false);
+  expect(await processSummary(env, first, run)).toBe("ack");
   await processSummary(env, first, run);
   expect(run).toHaveBeenCalledTimes(1);
   const response = await fetchApi("/app/api/summaries");
@@ -592,7 +593,7 @@ it("never resurrects an Item deleted during inference", async () => {
   expect(run).toHaveBeenCalledTimes(1);
 });
 
-it("stops before reservation for disabled rules and oversized text", async () => {
+it("stops before reservation for disabled rules and applies the input limit only to inference", async () => {
   const run = vi.fn(async () => ({ response: "Unexpected" }));
   await env.DB.exec("UPDATE summary_rules SET enabled=0");
   await processSummary(env, first, run);
@@ -601,12 +602,16 @@ it("stops before reservation for disabled rules and oversized text", async () =>
     reserved_at: null,
   });
   await env.DB.exec("UPDATE summary_rules SET enabled=1");
-  await env.DB.prepare("UPDATE items SET content=?")
-    .bind("<p>" + "é".repeat(13_000) + "</p>")
-    .run();
+  const paragraph = `<p><strong>${"é".repeat(13_000)}</strong></p>`;
+  const body = `<article>${paragraph}<p hidden>PRIVATE</p></article>`;
+  const html = extractArticle("html", body);
+  expect(html).toEqual({ content: expect.stringContaining(paragraph) });
+  expect(JSON.stringify(html)).not.toContain("PRIVATE");
+  await env.DB.prepare("UPDATE items SET content=?").bind(body).run();
   await processSummary(env, second, run);
   expect(await stored(second)).toMatchObject({
     status: "failed",
+    diagnostic: "Article or prompt exceeds input limit",
     reserved_at: null,
   });
   expect(run).not.toHaveBeenCalled();
@@ -676,6 +681,24 @@ it("reports today's reservations separately from outcomes across UTC midnight", 
   expect(JSON.stringify(data)).not.toMatch(
     /private error|private output|visible instructions/,
   );
+});
+
+it("retries a failed acknowledgement and continues without repeating inference", async () => {
+  const message = {
+    body: first,
+    id: "1",
+    timestamp: new Date(),
+    attempts: 1,
+    ack: vi.fn().mockImplementationOnce(() => {
+      throw new Error("ack failed");
+    }),
+    retry: vi.fn(),
+  };
+  const duplicate = { ...message, id: "2", ack: vi.fn(), retry: vi.fn() };
+  await consumeSummaries({ messages: [message, duplicate] }, env);
+  expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 60 });
+  expect(duplicate.ack).toHaveBeenCalledOnce();
+  expect(await stored()).toMatchObject({ status: "completed", attempts: 1 });
 });
 
 it.each(["@cf/test/default", haiku])(

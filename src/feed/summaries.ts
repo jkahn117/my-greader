@@ -1,17 +1,5 @@
 import { html } from "hono/html";
-
-/** Restrict eligibility and the application-rendered link to web articles. */
-export function articleUrl(value: string | null): URL | null {
-  if (!value || !URL.canParse(value)) {
-    return null;
-  }
-  const url = new URL(value);
-  return (url.protocol === "https:" || url.protocol === "http:") &&
-    !url.username &&
-    !url.password
-    ? url
-    : null;
-}
+import { articleUrl } from "./article";
 
 /** Enforce the same output bound at completion and on older stored results. */
 export function summaryText(value: unknown): string | null {

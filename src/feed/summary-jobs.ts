@@ -11,17 +11,21 @@ import type {
   SummaryInput,
   SummaryResult,
 } from "./summary-model";
+import {
+  available,
+  consumeItemJobs,
+  createItemClaim,
+  failureStatus,
+  MAX_ATTEMPTS,
+  MAX_DISPATCH_ITEMS,
+  sendItemJobs,
+} from "./item-jobs";
+import type { ItemClaim, ItemQueue, JobOutcome } from "./item-jobs";
 
-const MAX_ATTEMPTS = 3;
-const BATCH_SIZE = 100;
-const MAX_BATCHES = 10;
 const quotaFull = `(SELECT count(*) FROM item_summaries WHERE reserved_at >= ? AND reserved_at < ?)
   >= (SELECT daily_limit FROM summary_settings WHERE id = 1)`;
-const CLAIM_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
-const available = `(status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))`;
 
-type SummaryQueue = Pick<Queue<string>, "sendBatch">;
 type Runner = (
   model: string,
   input: SummaryInput,
@@ -48,30 +52,23 @@ function skipExcess(db: D1Database, now: number) {
 }
 
 /** Snapshot once: sending does not remove pending rows, and consumers may claim them mid-dispatch. */
-export async function dispatchSummaries(db: D1Database, queue: SummaryQueue) {
+export async function dispatchSummaries(db: D1Database, queue: ItemQueue) {
   const now = Date.now();
   const [, { results }] = await db.batch<{ item_id: string }>([
     skipExcess(db, now),
     db
       .prepare(`SELECT item_id FROM item_summaries WHERE ${available}
       ORDER BY created_at, item_id LIMIT ?`)
-      .bind(now, BATCH_SIZE * MAX_BATCHES),
+      .bind(now, MAX_DISPATCH_ITEMS),
   ]);
-  for (let i = 0; i < results.length; i += BATCH_SIZE) {
-    await queue.sendBatch(
-      results
-        .slice(i, i + BATCH_SIZE)
-        .map(({ item_id }) => ({ body: item_id })),
-    );
-  }
+  await sendItemJobs(queue, results);
 }
 
 /** Claim and read the winning Item and current policy in one transaction. */
 async function claimJob(
   db: D1Database,
   id: string,
-  claim: string,
-  now: number,
+  { id: claim, now, expiresAt }: ItemClaim,
 ) {
   const day = Math.floor(now / DAY_MS) * DAY_MS;
   const [, , row] = await db.batch<Job>([
@@ -85,7 +82,7 @@ async function claimJob(
       .prepare(`UPDATE item_summaries SET status = 'processing', claim_id = ?, claim_expires_at = ?,
         attempts = attempts + 1
       WHERE item_id = ? AND ${available}`)
-      .bind(claim, now + CLAIM_MS, id, now),
+      .bind(claim, expiresAt, id, now),
     db
       .prepare(`SELECT s.attempts, s.requires_retrieval AS requiresRetrieval, i.url, s.hostname,
       coalesce(s.alternate_feed_body, i.content) AS content,
@@ -196,12 +193,12 @@ export async function processSummary(
   run: Runner,
   clock = Date.now,
   fetchArticle: ArticleFetch = fetch,
-) {
+): Promise<JobOutcome> {
   const db = env.DB;
-  const claim = crypto.randomUUID();
-  const job = await claimJob(db, id, claim, clock());
+  const claim = createItemClaim(clock());
+  const job = await claimJob(db, id, claim);
   if (!job) {
-    return false;
+    return "ack";
   }
 
   // A retry clears the claim but deliberately keeps its reservation.
@@ -209,7 +206,7 @@ export async function processSummary(
     status: "completed" | "skipped" | "failed" | "pending",
     diagnostic: string | null,
     result?: SummaryResult,
-  ) {
+  ): Promise<JobOutcome> {
     const now = clock();
     const updated = await db
       .prepare(`UPDATE item_summaries SET status = ?, diagnostic = ?, summary = ?,
@@ -225,11 +222,11 @@ export async function processSummary(
         result?.usage?.completion_tokens ?? null,
         status === "pending" ? null : now,
         id,
-        claim,
+        claim.id,
         now,
       )
       .run();
-    return updated.meta.changes === 1 && status === "pending";
+    return updated.meta.changes === 1 && status === "pending" ? "retry" : "ack";
   }
 
   if (!job.enabled) {
@@ -249,16 +246,13 @@ export async function processSummary(
     ? await retrieveArticle(job.url, job.hostname, fetchArticle)
     : undefined;
   if (page && "error" in page) {
-    return finish(
-      page.retry && job.attempts < MAX_ATTEMPTS ? "pending" : "failed",
-      page.error,
-    );
+    return finish(failureStatus(job.attempts, page.retry === true), page.error);
   }
   const request = prepareInference(job, page);
   if ("error" in request) {
     return finish("failed", request.error);
   }
-  if (!(await reserve(db, id, claim, job.model, model, clock()))) {
+  if (!(await reserve(db, id, claim.id, job.model, model, clock()))) {
     return finish("skipped", "Daily limit reached or summary settings changed");
   }
 
@@ -288,16 +282,16 @@ export async function processSummary(
         httpStatus < 500 &&
         httpStatus !== 408 &&
         httpStatus !== 429);
-    const retry = !permanent && job.attempts < MAX_ATTEMPTS;
+    const status = failureStatus(job.attempts, !permanent);
     logger.warn("AI inference request failed", {
       itemId: id,
       hostname: job.hostname,
       model,
       attempt: job.attempts,
-      retry,
+      retry: status === "pending",
       ...failure,
     });
-    return finish(retry ? "pending" : "failed", failure.diagnostic);
+    return finish(status, failure.diagnostic);
   }
   const result = read(response);
   return result.text
@@ -326,23 +320,9 @@ export async function consumeSummaries(
     env.DEV_MODE === "true"
       ? async (model, input) => fixtureInference(model, input)
       : (model, input, gateway) => env.AI.run(model, input, { gateway });
-  for (const message of batch.messages) {
-    if (
-      typeof message.body !== "string" ||
-      !/^[a-f0-9]{64}$/.test(message.body)
-    ) {
-      message.ack();
-      continue;
-    }
-    try {
-      if (await processSummary(env, message.body, run, Date.now, request)) {
-        message.retry({ delaySeconds: 60 });
-      } else {
-        message.ack();
-      }
-    } catch {
-      logger.warn("Summary storage unavailable", { itemId: message.body });
-      message.retry({ delaySeconds: 60 });
-    }
-  }
+  await consumeItemJobs(
+    batch,
+    (id) => processSummary(env, id, run, Date.now, request),
+    "Summary processing or delivery failed",
+  );
 }
