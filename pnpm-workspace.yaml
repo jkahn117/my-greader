@@ -4,6 +4,11 @@ allowBuilds:
   esbuild: true
   sharp: true
   workerd: true
+minimumReleaseAgeExclude:
+  - "@workers-powertools/hono@1.0.1"
+  - "@workers-powertools/idempotency@1.0.0"
+  - "@workers-powertools/logger@1.0.0"
+  - "@workers-powertools/metrics@1.0.0"
 overrides:
   "@esbuild-kit/core-utils>esbuild": 0.25.12
   "vite@*": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
