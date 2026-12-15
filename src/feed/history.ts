@@ -2,8 +2,6 @@ import { and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { feedPollAttempts, items } from "../db/schema";
 import { getDb } from "../lib/db";
 
-export const ATTEMPT_RETENTION_DAYS = 90;
-
 export const PROBLEM_WINDOW_DAYS = 30;
 
 const STREAK_SCAN_LIMIT = 500;

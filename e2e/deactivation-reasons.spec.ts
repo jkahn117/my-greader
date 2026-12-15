@@ -62,7 +62,7 @@ test("explains automatic and legacy Deactivation reasons distinctly", async ({
           },
           problemGroups: { windowDays: 30, groups: [] },
           historyState: "empty",
-          retentionDays: 90,
+          retentionDays: 30,
           generatedAt: 1_700_000_000_000,
         },
       }),

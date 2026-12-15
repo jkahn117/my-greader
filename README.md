@@ -174,7 +174,7 @@ Use `gh run list --workflow checks.yml --limit 10` to find a run. Read its outpu
 
 A scheduled Workflow checks feeds every 30 minutes. It processes eligible feeds in bounded batches, so the feed count is not limited to one cron invocation. Feeds with new articles are checked sooner; quiet feeds back off gradually, while rate limits and feed-provided timing hints are respected. Repeated errors can deactivate a feed, with the reason visible in the dashboard.
 
-A weekly cleanup on Mondays at 03:00 UTC removes unstarred Items fetched more than 30 days ago by default and expires polling history after 90 days. Starred Items are retained. Cleanup is bounded; logs warn when eligible backlog remains. See [architecture](docs/architecture.md#request-and-polling-flow) for batch limits and history handling. Revoked API Tokens are removed after at least seven days. Set `ITEM_RETENTION_DAYS` in `cloudflare.config.ts` to change Item retention. Set `ANALYTICS_ENABLED` to `"false"` to disable Analytics Engine writes and queries; core dashboard data remains available from D1.
+Daily cleanup at 03:00 UTC removes unstarred Items fetched more than 30 days ago by default and expires polling history after 30 days. Starred Items are retained. Cleanup is bounded; logs warn when eligible backlog remains. See [architecture](docs/architecture.md#request-and-polling-flow) for batch limits and history handling. Revoked API Tokens are removed after at least seven days. Set `ITEM_RETENTION_DAYS` in `cloudflare.config.ts` to change Item retention. Set `ANALYTICS_ENABLED` to `"false"` to disable Analytics Engine writes and queries; core dashboard data remains available from D1.
 
 ## Verify request observability
 

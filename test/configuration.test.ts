@@ -51,6 +51,6 @@ describe("production Worker wiring", () => {
         .filter((trigger) => trigger.type === "scheduled")
         .map((trigger) => trigger.schedule)
         .sort(),
-    ).toEqual(["*/30 * * * *", "0 3 * * 1"]);
+    ).toEqual(["*/30 * * * *", "0 3 * * *"]);
   });
 });

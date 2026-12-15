@@ -33,11 +33,11 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-describe("Weekly retention", () => {
+describe("Daily retention", () => {
   it("applies the configured Item window, protects shared stars and expires history and revoked tokens", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
-    const expired = NOW - 91 * DAY_MS;
-    const boundary = NOW - 90 * DAY_MS;
+    const boundary = NOW - 30 * DAY_MS;
+    const expired = boundary - 1;
     await db.insert(users).values([
       { id: "reader", email: "reader@example.test", createdAt: 0 },
       { id: "saver", email: "saver@example.test", createdAt: 0 },
@@ -102,7 +102,7 @@ describe("Weekly retention", () => {
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.scheduled(
-      { cron: "0 3 * * 1" },
+      { cron: "0 3 * * *" },
       { ...env, ITEM_RETENTION_DAYS: "7" },
       createExecutionContext(),
     );
@@ -157,7 +157,7 @@ describe("Weekly retention", () => {
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await worker.scheduled(
-      { cron: "0 3 * * 1" },
+      { cron: "0 3 * * *" },
       { ...env, ITEM_RETENTION_DAYS: "30" },
       createExecutionContext(),
     );

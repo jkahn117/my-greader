@@ -58,6 +58,7 @@ describe("GET /app/api/feeds/:feedId/attempts", () => {
       { id: "item-1", title: "Hello", url: "https://x.example/1" },
     ]);
     expect(body.historyState).toBe("ok");
+    expect(body.retentionDays).toBe(30);
     expect(body.nextCursor).toBeNull();
   });
 
