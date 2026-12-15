@@ -32,5 +32,6 @@ export async function tokenMiddleware(c: TokenContext, next: Next) {
 
   c.set("userId", tokenRow.userId);
   c.set("email", tokenRow.email);
+  c.var.log.set({ userId: tokenRow.userId });
   await next();
 }

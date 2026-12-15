@@ -9,7 +9,6 @@ import {
   string,
 } from "valibot";
 import { createApiTokenLifecycle } from "../../domain/tokens";
-import { createLogger } from "../../lib/logger";
 import type { Variables } from "./helpers";
 
 const auth = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -28,10 +27,7 @@ export const clientLoginSchema = object({
 });
 
 auth.post("/accounts/ClientLogin", async (c) => {
-  const logger = createLogger().child({
-    rayId: c.req.header("cf-ray"),
-    path: c.req.path,
-  });
+  const logger = c.var.log;
 
   // Rate limit by client IP: 5 attempts per 60s (see cloudflare.config.ts).
   const ip = c.req.header("cf-connecting-ip") ?? "unknown";
@@ -79,7 +75,10 @@ auth.post("/accounts/ClientLogin", async (c) => {
     return c.text("BadAuthentication", 403);
   }
 
-  logger.info("ClientLogin success", { email: parsed.output.Email });
+  logger.info("ClientLogin success", {
+    email: parsed.output.Email,
+    userId: token.userId,
+  });
 
   // GReader clients expect plain-text line-delimited response
   return c.text(`SID=none\nLSID=none\nAuth=${Passwd}\n`);

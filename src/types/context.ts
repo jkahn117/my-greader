@@ -1,8 +1,8 @@
 // Hono context variables set by middleware.
 // Shared across all route handlers.
-import type { WideEventVariables } from "@workers-powertools/hono/logger";
+import type { LoggerVariables } from "@workers-powertools/hono/logger";
 
-export type Variables = WideEventVariables & {
+export interface Variables extends LoggerVariables {
   userId: string;
   email: string;
-};
+}

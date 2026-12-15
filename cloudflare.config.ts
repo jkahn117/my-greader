@@ -57,7 +57,7 @@ export default {
         id: "63efba50-bf5f-497c-8f1e-e0c4c341546d",
       }),
       ANALYTICS: bindings.analyticsEngineDataset({
-        name: "rss_reader_metrics",
+        name: "rss_reader_metrics_v2",
       }),
       LOGIN_RATE_LIMITER: bindings.rateLimit({
         namespace: "1001",

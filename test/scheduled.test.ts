@@ -18,8 +18,16 @@ afterEach(() => vi.restoreAllMocks());
 describe("scheduled Worker dispatch", () => {
   it("ignores an unknown schedule without starting a Workflow or purging data", async () => {
     const create = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await getDb(env.DB).insert(cycleRuns).values({ id: "expired", ranAt: 0 });
-    await scheduled({ cron: "*/30 * * * * " }, env, { create });
+    const cron = "*/30 * * * * ";
+    await scheduled({ cron }, env, createExecutionContext(), { create });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({
+      level: "warn",
+      operation: "unknownCron",
+      cron,
+    });
     expect(create).not.toHaveBeenCalled();
     expect(await getDb(env.DB).select().from(cycleRuns)).toMatchObject([
       { id: "expired" },
@@ -27,11 +35,25 @@ describe("scheduled Worker dispatch", () => {
   });
 
   it("starts one scheduled Workflow through the Worker entry point", async () => {
-    await worker.scheduled({ cron: "*/30 * * * *" }, env);
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const cron = "*/30 * * * *";
+    await worker.scheduled({ cron }, env, createExecutionContext());
     await vi.waitFor(async () => {
-      expect(await getDb(env.DB).select().from(cycleRuns)).toMatchObject([
+      const cycles = await getDb(env.DB).select().from(cycleRuns);
+      expect(cycles).toMatchObject([
         { triggerReason: "scheduled", status: "completed", outcome: "empty" },
       ]);
+      const events = output.mock.calls
+        .flat()
+        .map(String)
+        .filter((line) => line.includes('"operation":"triggerPolling"'));
+      expect(events).toHaveLength(1);
+      expect(JSON.parse(events[0])).toMatchObject({
+        level: "info",
+        cron,
+        instanceId: cycles[0].id,
+        triggerReason: "scheduled",
+      });
     });
   });
 
@@ -63,19 +85,26 @@ describe("scheduled Worker dispatch", () => {
   });
 
   it("propagates Workflow creation failure without logging a successful start", async () => {
-    const output = vi.spyOn(console, "log");
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const failure = new Error("Workflow service unavailable");
     const create = vi.fn().mockRejectedValue(failure);
 
     await expect(
-      scheduled({ cron: "*/30 * * * *" }, env, { create }),
+      scheduled({ cron: "*/30 * * * *" }, env, createExecutionContext(), {
+        create,
+      }),
     ).rejects.toBe(failure);
 
     expect(create).toHaveBeenCalledExactlyOnceWith({
       params: { triggerReason: "scheduled" },
     });
-    expect(output.mock.calls.flat().join(" ")).not.toContain(
-      "feed polling workflow started",
-    );
+    expect(output).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(errors.mock.calls[0][0]))).toMatchObject({
+      level: "error",
+      operation: "triggerPolling",
+      error: { message: "Workflow service unavailable" },
+    });
   });
 });

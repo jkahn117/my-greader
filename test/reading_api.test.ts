@@ -3,7 +3,7 @@
 // seam, including the GReader edit-tag writes that maintain read_at.
 
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchApi, resetDashboard, seedFeed, seedToken } from "./fixtures/api";
 import { zonedDays } from "../src/feed/reading";
 import { getDb } from "../src/lib/db";
@@ -170,9 +170,27 @@ describe("GET /app/api/reading", () => {
       2,
     ]);
 
-    // an invalid configured zone falls back to UTC rather than failing
-    const fallback = await reading("?days=7", "Not/AZone");
-    expect(fallback.timezone).toBe("UTC");
+    // An invalid zone falls back to UTC and keeps both diagnostics in one event.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fallback = await reading("?days=7", "Not/AZone");
+      expect(fallback.timezone).toBe("UTC");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({
+        level: "warn",
+        route: "/app/api/reading",
+        status: 200,
+        requestLogs: [
+          {
+            level: "warn",
+            message: "invalid DISPLAY_TIMEZONE — falling back to UTC",
+          },
+          { level: "info", message: "reading metrics served" },
+        ],
+      });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("uses the latest mark-read receipt and drops unread items", async () => {

@@ -1,3 +1,4 @@
+import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -99,11 +100,24 @@ describe("Weekly retention", () => {
       })),
     );
 
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
     await worker.scheduled(
       { cron: "0 3 * * 1" },
       { ...env, ITEM_RETENTION_DAYS: "7" },
+      createExecutionContext(),
     );
 
+    expect(output).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(output.mock.calls[0][0]))).toMatchObject({
+      level: "info",
+      operation: "weeklyCleanup",
+      itemRetentionDays: 7,
+      purgedTokens: 1,
+      statesDeleted: 1,
+      cycleRunsDeleted: 1,
+      itemsBacklogRemaining: false,
+      cycleRunsBacklogRemaining: false,
+    });
     expect(
       await db.select().from(apiTokens).orderBy(apiTokens.id),
     ).toMatchObject([{ id: "active" }, { id: "recent" }]);
@@ -139,16 +153,28 @@ describe("Weekly retention", () => {
     await env.DB.prepare(`WITH RECURSIVE n(i) AS (
       SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 401
     ) INSERT INTO cycle_runs (id, ran_at) SELECT i, 0 FROM n`).run();
-    const retention = createRetentionManager(env.DB, () => NOW);
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await worker.scheduled(
+      { cron: "0 3 * * 1" },
+      { ...env, ITEM_RETENTION_DAYS: "30" },
+      createExecutionContext(),
+    );
 
-    expect(await retention.purge(30)).toEqual({
+    expect(output).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({
+      level: "warn",
+      operation: "weeklyCleanup",
+      purgedTokens: 0,
       itemsDeleted: 10_000,
       statesDeleted: 0,
       cycleRunsDeleted: 400,
       itemsBacklogRemaining: true,
       cycleRunsBacklogRemaining: true,
     });
-    expect(await retention.purge(30)).toEqual({
+    expect(await createRetentionManager(env.DB).purge(30)).toEqual({
       itemsDeleted: 1,
       statesDeleted: 0,
       cycleRunsDeleted: 1,

@@ -18,7 +18,6 @@ import {
   transform,
 } from "valibot";
 import type { InferOutput } from "valibot";
-import { createLogger } from "../lib/logger";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createActivityReader } from "../feed/activity";
 import {
@@ -144,7 +143,7 @@ function toFeedListItem(
 
 handler.get("/app/api/overview", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/overview", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -168,10 +167,7 @@ handler.get("/app/api/overview", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "overview summary failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("overview summary failed", { error });
 
     return c.json({ error: "failed to load overview" }, 500);
   }
@@ -185,7 +181,7 @@ handler.get("/app/api/overview", async (c) => {
 
 handler.get("/app/api/overview/panels", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/overview/panels", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -201,10 +197,7 @@ handler.get("/app/api/overview/panels", async (c) => {
   try {
     panels = await activity.overviewPanels(userId, Date.now(), timezone);
   } catch (error) {
-    logger.error(
-      "overview panels failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("overview panels failed", { error });
 
     return c.json({ error: "failed to load overview panels" }, 500);
   }
@@ -261,7 +254,7 @@ handler.get("/app/api/overview/panels", async (c) => {
 
 handler.get("/app/api/feeds", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/feeds", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -300,10 +293,7 @@ handler.get("/app/api/feeds", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "feeds list failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("feeds list failed", { error });
 
     return c.json({ error: "failed to load feeds" }, 500);
   }
@@ -316,7 +306,7 @@ handler.get("/app/api/feeds", async (c) => {
 handler.get("/app/api/feeds/:feedId", async (c) => {
   const userId = c.get("userId");
   const { feedId } = c.req.param();
-  const logger = createLogger({ path: "/app/api/feeds/:feedId", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -364,7 +354,7 @@ handler.delete("/app/api/feeds/:feedId", async (c) => {
   }
 
   const { feedId } = parsed.output;
-  const logger = createLogger({ path: "/app/api/feeds/:feedId", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -398,10 +388,7 @@ for (const action of ["deactivate", "reactivate"] as const) {
     const userId = c.get("userId");
     const { feedId } = c.req.param();
 
-    const logger = createLogger({
-      path: `/app/api/feeds/:feedId/${action}`,
-      userId,
-    });
+    const logger = c.var.log;
 
     if (!c.env.DB) {
       return c.json({ error: "database unavailable" }, 503);
@@ -410,7 +397,7 @@ for (const action of ["deactivate", "reactivate"] as const) {
     const health = createFeedHealth(c.env.DB, Date.now, {
       publish(event) {
         if (event.kind === "feedAttemptCompleted") {
-          logFeedAttemptCompletion(event);
+          logFeedAttemptCompletion(event, c.env);
         }
       },
     });
@@ -551,7 +538,7 @@ const ReadingQuery = object({
 
 handler.get("/app/api/reading", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/reading", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -614,10 +601,7 @@ handler.get("/app/api/reading", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "reading metrics failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("reading metrics failed", { error });
 
     return c.json({ error: "failed to load reading metrics" }, 500);
   }
@@ -629,7 +613,7 @@ handler.get("/app/api/reading", async (c) => {
 
 handler.post("/app/api/import", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/import", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -672,8 +656,8 @@ handler.post("/app/api/import", async (c) => {
       }
     } catch (error) {
       logger.error("error importing feed", {
-        feedUrl: parsed.feedUrl,
-        err: String(error),
+        entryNumber: imported + duplicates + errors.length + 1,
+        errorName: error instanceof Error ? error.name : "UnknownError",
       });
       errors.push(parsed.feedUrl);
     }
@@ -705,8 +689,7 @@ handler.post("/app/api/import", async (c) => {
 const SyncBody = object({ force: optional(boolean()) });
 
 handler.post("/app/api/feeds/sync", async (c) => {
-  const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/feeds/sync", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -733,7 +716,7 @@ handler.post("/app/api/feeds/sync", async (c) => {
       force ? "forced" : "manual",
     );
 
-    logger.info("manual sync triggered", { force, eligible });
+    logger.info("manual sync triggered", { force, eligible, instanceId });
 
     const response: SyncResponse = {
       triggered: true,
@@ -744,10 +727,7 @@ handler.post("/app/api/feeds/sync", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "manual sync failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("manual sync failed", { error });
 
     return c.json({ error: "failed to start sync" }, 503);
   }

@@ -1,5 +1,10 @@
 import { fetchApi } from "./fixtures/api";
 import { env } from "cloudflare:workers";
+import {
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+} from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   consumeSummaries,
@@ -9,7 +14,6 @@ import {
 import { feeds, items, itemSummaries, summaryRules } from "../src/db/schema";
 import { extractReadableContent } from "../src/lib/readability";
 import { getDb } from "../src/lib/db";
-import { logger } from "../src/lib/logger";
 
 const first = "a".repeat(64);
 const second = "b".repeat(64);
@@ -60,6 +64,43 @@ function stored(id = first) {
   return env.DB.prepare("SELECT * FROM item_summaries WHERE item_id=?")
     .bind(id)
     .first();
+}
+
+/** Run a local Queue delivery and capture its JSON lines and acknowledgement state. */
+async function deliverSummaries(
+  bodies: Array<unknown>,
+  bindings: Parameters<typeof consumeSummaries>[1] = env,
+) {
+  const ctx = createExecutionContext();
+  const batch = createMessageBatch(
+    "summaries",
+    bodies.map((body, index) => ({
+      body,
+      id: String(index),
+      timestamp: now,
+      attempts: index + 1,
+    })),
+  );
+  const lines: Array<string> = [];
+  const spies = (["log", "warn", "error"] as const).map((level) =>
+    vi.spyOn(console, level).mockImplementation((line: string) => {
+      lines.push(line);
+    }),
+  );
+  try {
+    await consumeSummaries(batch, bindings, ctx);
+    const queue = await getQueueResult(batch, ctx);
+    const events: Array<unknown> = [];
+    for (const line of lines) {
+      const event: unknown = JSON.parse(line);
+      events.push(event);
+    }
+    return { lines, events, queue };
+  } finally {
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+  }
 }
 
 /** Model an excerpt without letting a failed page request fall back to the stored teaser. */
@@ -387,19 +428,34 @@ it.each([
 );
 
 it("keeps just the final answer from a Workers AI chat completion", async () => {
-  await processSummary(env, first, async () => ({
-    choices: [
-      {
-        finish_reason: "stop",
-        message: {
-          role: "assistant",
-          content: "Digest",
-          reasoning_content: "PRIVATE",
-        },
+  const { events, lines } = await deliverSummaries([first], {
+    ...env,
+    DEV_MODE: "false",
+    AI: {
+      async run() {
+        return {
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                role: "assistant",
+                content: "Digest",
+                reasoning_content: "PRIVATE",
+              },
+            },
+          ],
+          usage: { prompt_tokens: 45, completion_tokens: 5 },
+        };
       },
-    ],
-    usage: { prompt_tokens: 45, completion_tokens: 5 },
-  }));
+    },
+  });
+  expect(events).toEqual([
+    expect.objectContaining({
+      outcome: "completed",
+      tokens: { prompt: 45, completion: 5 },
+    }),
+  ]);
+  expect(lines[0]).not.toMatch(/Digest|PRIVATE/);
   expect(await stored()).toMatchObject({
     status: "completed",
     summary: "Digest",
@@ -521,32 +577,46 @@ it("stops after a final expired claim and does not retry a permanent rejection",
 });
 
 it.each([
-  ["3040", 3040, "Model temporarily out of capacity"],
-  ["AiGatewayError: 7003", 7003, "AI Gateway rejected the request"],
-  ["9999", 9999, "Cloudflare error"],
+  ["3040", 3040, "HTTP 503, Model temporarily out of capacity", 503],
+  ["AiGatewayError: 7003", 7003, "AI Gateway rejected the request", null],
+  ["9999", 9999, "Cloudflare error", null],
 ])(
-  "reports %s without exposing provider text",
-  async (prefix, providerCode, reason) => {
-    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    try {
-      await processSummary(env, first, async () => {
-        throw new Error(`${prefix}: PRIVATE provider content`);
-      });
-      const diagnostic = `AI inference failed: ${reason} (${providerCode})`;
-      expect(await stored()).toMatchObject({ diagnostic, status: "pending" });
-      expect(warn).toHaveBeenCalledWith("AI inference request failed", {
-        itemId: first,
-        hostname: "article.test",
+  "logs one retry for %s without exposing provider text",
+  async (prefix, providerCode, reason, httpStatus) => {
+    const { events, lines, queue } = await deliverSummaries([first], {
+      ...env,
+      DEV_MODE: "false",
+      AI: {
+        async run() {
+          throw Object.assign(
+            new Error(`${prefix}: PRIVATE provider content`),
+            {
+              status: httpStatus,
+            },
+          );
+        },
+      },
+    });
+    const diagnostic = `AI inference failed: ${reason} (${providerCode})`;
+    expect(await stored()).toMatchObject({ diagnostic, status: "pending" });
+    expect(events).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        operation: "summarizeItem",
+        item: { id: first },
+        delivery: { attempts: 1 },
+        job: { hostname: "article.test", attempt: 1 },
         model: "@cf/test/default",
-        attempt: 1,
-        retry: true,
-        httpStatus: null,
+        requiresRetrieval: false,
+        outcome: "retry",
+        httpStatus,
         providerCode,
         diagnostic,
-      });
-    } finally {
-      warn.mockRestore();
-    }
+      }),
+    ]);
+    expect(lines[0]).not.toContain("PRIVATE provider content");
+    expect(queue.explicitAcks).toEqual([]);
+    expect(queue.retryMessages).toMatchObject([{ msgId: "0" }]);
   },
 );
 
@@ -684,21 +754,71 @@ it.each(["@cf/test/default", haiku])(
     await env.DB.prepare("UPDATE summary_settings SET model=?")
       .bind(model)
       .run();
-    const message = {
-      body: first,
-      id: "1",
-      timestamp: new Date(),
-      attempts: 1,
-      ack: vi.fn(),
-      retry: vi.fn(),
-    };
-    await consumeSummaries({ messages: [message, message] }, env);
+    const { events, queue } = await deliverSummaries([first, first]);
     expect(await stored()).toMatchObject({
       model,
       summary: "Local fixture summary",
       attempts: 1,
     });
-    expect(message.ack).toHaveBeenCalledTimes(2);
-    expect(message.retry).not.toHaveBeenCalled();
+    expect(queue.explicitAcks).toEqual(["0", "1"]);
+    expect(queue.retryMessages).toEqual([]);
+    expect(events).toEqual([
+      expect.objectContaining({
+        operation: "summarizeItem",
+        item: { id: first },
+        outcome: "completed",
+        model,
+        diagnostic: null,
+      }),
+      expect.objectContaining({
+        operation: "summarizeItem",
+        item: { id: first },
+        delivery: { attempts: 2 },
+        outcome: "not_claimed",
+      }),
+    ]);
+    expect(events[1]).not.toHaveProperty("job");
   },
 );
+
+it("logs a storage retry, a skipped job, and a malformed delivery separately", async () => {
+  await env.DB.exec("UPDATE summary_rules SET enabled=0");
+  const batch = vi
+    .spyOn(env.DB, "batch")
+    .mockRejectedValueOnce(new Error("D1 unavailable"));
+  try {
+    const { events, lines, queue } = await deliverSummaries([
+      first,
+      second,
+      "PRIVATE malformed message",
+    ]);
+    expect(events).toEqual([
+      expect.objectContaining({
+        operation: "summarizeItem",
+        item: { id: first },
+        outcome: "retry",
+        level: "error",
+        error: expect.objectContaining({
+          message: "D1 unavailable",
+          fix: expect.stringContaining("D1"),
+        }),
+      }),
+      expect.objectContaining({
+        operation: "summarizeItem",
+        item: { id: second },
+        outcome: "skipped",
+        diagnostic: "Summaries or domain rule disabled",
+      }),
+      expect.objectContaining({
+        operation: "summarizeItem",
+        delivery: { attempts: 3 },
+        outcome: "invalid_body",
+      }),
+    ]);
+    expect(lines[2]).not.toContain("PRIVATE malformed message");
+    expect(queue.explicitAcks).toEqual(["1", "2"]);
+    expect(queue.retryMessages).toMatchObject([{ msgId: "0" }]);
+  } finally {
+    batch.mockRestore();
+  }
+});

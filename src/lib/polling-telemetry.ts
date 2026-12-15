@@ -1,15 +1,32 @@
-import { Logger } from "@workers-powertools/logger";
+import { createLogger } from "@workers-powertools/logger";
 import type { FeedAttemptCompletion } from "../feed/poll";
 
-// Management cancellations must not inherit request-scoped User identity.
-const pollingLogger = new Logger({ serviceName: "my-greader" });
+const failureGuidance = {
+  network: {
+    why: "The Feed request or response body could not be read.",
+    fix: "Check whether the publisher responds and the Feed is within the response size limit.",
+  },
+  http: {
+    why: "The publisher returned an unsuccessful HTTP status.",
+    fix: "Check the HTTP status and whether the Feed URL is still accessible.",
+  },
+  parse: {
+    why: "The Feed could not be parsed or exceeded an ingestion limit.",
+    fix: "Check the diagnostic and validate the publisher's Feed.",
+  },
+};
 
 /** Formats terminal evidence for both Workflow and management cancellation adapters. */
 export function logFeedAttemptCompletion(
   attempt: FeedAttemptCompletion,
-  log: Logger = pollingLogger,
+  env: Pick<Env, "DB"> & { POWERTOOLS_LOG_LEVEL?: string },
 ): void {
-  const context = {
+  const log = createLogger({
+    service: "my-greader",
+    operation: "pollFeed",
+    env,
+  });
+  log.set({
     eventName: "feed_attempt_completed",
     cycleRunId: attempt.cycleRunId,
     attemptId: attempt.attemptId,
@@ -19,22 +36,19 @@ export function logFeedAttemptCompletion(
     httpStatus: attempt.httpStatus,
     parserStatus: attempt.parserStatus,
     newItems: attempt.newItems,
-  };
+    diagnostic: attempt.diagnostic,
+  });
 
+  const message = "feed polling attempt completed";
   if (attempt.outcome === "failed") {
-    log.error("feed polling attempt completed", {
-      ...context,
-      error: attempt.diagnostic,
+    log.error(message, {
+      error: attempt.diagnostic ?? undefined,
+      ...(attempt.errorClass && failureGuidance[attempt.errorClass]),
     });
-
-    return;
+  } else if (attempt.outcome === "rate_limited") {
+    log.warn(message);
+  } else {
+    log.info(message);
   }
-
-  if (attempt.outcome === "rate_limited") {
-    log.warn("feed polling attempt completed", context);
-
-    return;
-  }
-
-  log.info("feed polling attempt completed", context);
+  log.emit();
 }

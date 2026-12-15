@@ -43,3 +43,11 @@ D1 is authoritative for polling outcomes, Feed health, Items, and dashboard hist
 
 Revisit when: the authoritative store or required analytics availability changes.
 Refs: [Architecture](architecture.md), [Analytics reader](../src/feed/analytics.ts)
+
+## Analytics: restart trends with the Powertools 1.0 dataset
+2026-12-15 · accepted
+
+Powertools 1.0 writes the request ID to `blob5`, where the old recorder stored the Feed ID for polling metrics. Reading both layouts together would group unrelated measurements. We use `rss_reader_metrics_v2` and restart the optional Overview trend rather than backfill it.
+
+Revisit when: trend history must span a dataset change.
+Refs: [Metrics recorder](../src/lib/metrics.ts), [Analytics reader](../src/feed/analytics.ts)
