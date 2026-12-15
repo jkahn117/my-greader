@@ -1,13 +1,15 @@
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { dispatchSummaries } from "../feed/summary-jobs";
-import { logger } from "../lib/logger";
+import { createLogger } from "@workers-powertools/logger";
+import type { Logger } from "@workers-powertools/logger";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createMetrics, ParseStatus } from "../lib/metrics";
 import { createFeedPoller, createPollingCycleManager } from "../feed/poll";
 import type {
   FeedTransport,
   PollObserver,
+  PollingCycleSummary,
   PollTriggerReason,
 } from "../feed/poll";
 
@@ -115,63 +117,109 @@ export async function runFeedPollingWorkflow(
   event: WorkflowEvent<Params>,
   step: WorkflowStepRunner,
 ): Promise<void> {
-  using _ctx = logger.withRpcContext({
-    correlationId: event.instanceId,
-    agent: "FeedPollingWorkflow",
-    instanceId: event.instanceId,
-    extra: { cycleRunId: event.instanceId },
-  });
+  const cycleRunId = event.instanceId;
+  const { triggerReason } = event.payload;
+  const logOptions = {
+    service: "my-greader",
+    operation: "pollCycle",
+    env,
+    requestId: cycleRunId,
+  };
+  const log = createLogger(logOptions);
+  log.set({ cycleRunId, triggerReason });
 
   try {
-    await pollWorkflow(
+    const summary = await pollWorkflow(
       env,
       step,
-      event.payload.triggerReason,
-      event.instanceId,
+      triggerReason,
+      cycleRunId,
+      log,
     );
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const stack = error instanceof Error ? error.stack : undefined;
-    logger.error("feed polling workflow failed", {
-      error: errorMessage,
-      stack,
+
+    log.set({ stepName: "dispatch-summaries" });
+    // Recovery runs even on an empty cycle. Never retry polling for a queue outage.
+    const dispatch = await step.do("dispatch-summaries", () =>
+      dispatchCycleSummaries(env),
+    );
+
+    log.set({ stepName: "log-cycle" });
+    await step.do("log-cycle", async () => {
+      if (dispatch?.error) {
+        log.warn("Summary dispatch failed; will retry next cycle");
+      }
+      log.info("feed polling cycle complete", {
+        ...summary,
+        dispatch,
+        stepName: undefined,
+      });
+      emitPollingLog(log);
     });
+  } catch (error) {
+    // A failed acknowledgment can arrive after the success log has emitted.
+    const failureLog = log.emitted ? createLogger(logOptions) : log;
+    failureLog.error("feed polling workflow failed", {
+      cycleRunId,
+      triggerReason,
+      error,
+    });
+    emitPollingLog(failureLog);
 
     try {
-      using _analyticsDisposer = rpcDisposer(env.ANALYTICS);
       const analytics = env.ANALYTICS;
-
+      using _analyticsDisposer = rpcDisposer(analytics);
       const metrics = createMetrics(
         analytics,
         env.ANALYTICS_ENABLED !== "false",
+        log.requestId,
       );
-
-      metrics.recordCycleError({ error: errorMessage });
+      metrics.recordCycleError({
+        error: error instanceof Error ? error.message : String(error),
+      });
       await metrics.flush();
     } catch {
       // Do not mask the domain or infrastructure failure with metrics delivery.
     }
-
     throw error;
   }
+}
 
-  // Recovery runs even on an empty cycle. Never retry polling for a queue outage.
-  await step.do("dispatch-summaries", async () => {
-    try {
-      const queue = env.SUMMARY_QUEUE;
-      if (!queue) {
-        return;
-      }
-      const db = env.DB;
-      using _queue = rpcDisposer(queue);
-      using _db = rpcDisposer(db);
-      await dispatchSummaries(db, queue);
-    } catch {
-      logger.warn("Summary dispatch failed; will retry next cycle", {
-        cycleRunId: event.instanceId,
-      });
+/** Count acknowledged batches only. Pending jobs remain eligible next cycle. */
+async function dispatchCycleSummaries(
+  env: PollingWorkflowEnv,
+): Promise<{ sentIds: number; error?: string } | undefined> {
+  let sentIds = 0;
+  try {
+    const queue = env.SUMMARY_QUEUE;
+    if (!queue) {
+      return;
     }
-  });
+    using _queue = rpcDisposer(queue);
+    const db = env.DB;
+    using _db = rpcDisposer(db);
+    await dispatchSummaries(db, {
+      async sendBatch(messages) {
+        const batch = Array.from(messages);
+        const response = await queue.sendBatch(batch);
+        sentIds += batch.length;
+        return response;
+      },
+    });
+    return { sentIds };
+  } catch (error) {
+    return {
+      sentIds,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function emitPollingLog(log: Logger): void {
+  try {
+    log.emit();
+  } catch {
+    // A log sink cannot change the Workflow result.
+  }
 }
 
 /** Coordinates selection and step placement while FeedPoller owns Feed policy. */
@@ -180,43 +228,31 @@ async function pollWorkflow(
   step: WorkflowStepRunner,
   triggerReason: PollTriggerReason,
   cycleRunId: string,
-): Promise<void> {
-  // ------------------------------------------------------------------
-  // Step 1 — query feeds that are due for a check (or all active feeds when forced)
-  // ------------------------------------------------------------------
-
-  const force = triggerReason === "forced";
-  const stepName = force ? "get-all-active-feeds" : "get-due-feeds";
-
+  log: Logger,
+) {
+  const stepName =
+    triggerReason === "forced" ? "get-all-active-feeds" : "get-due-feeds";
+  log.set({ stepName });
   const { feeds: dueFeeds, totalActiveFeeds } = await step.do(
     stepName,
     async () => {
-      try {
-        using _d1Disposer = rpcDisposer(env.DB);
-        const d1 = env.DB;
-        const cycles = createPollingCycleManager(d1, () => Date.now());
-
-        return await cycles.begin(cycleRunId, triggerReason);
-      } catch (error) {
-        logger.error("get-due-feeds step failed", {
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        });
-        throw error;
-      }
+      const d1 = env.DB;
+      using _d1Disposer = rpcDisposer(d1);
+      const cycles = createPollingCycleManager(d1, () => Date.now());
+      return await cycles.begin(cycleRunId, triggerReason);
     },
   );
+  const selectedFeeds = dueFeeds.length;
 
-  logger.info("feed polling cycle starting", {
-    cycleRunId,
-    totalActiveFeeds,
-    dueFeeds: dueFeeds.length,
-  });
-
-  if (dueFeeds.length === 0) {
-    logger.info("no feeds due, skipping cycle", { cycleRunId });
-
-    return;
+  if (selectedFeeds === 0) {
+    return {
+      totalActiveFeeds,
+      selectedFeeds,
+      checkedFeeds: 0,
+      newArticles: 0,
+      failedFeeds: 0,
+      skippedFeeds: 0,
+    };
   }
 
   // ------------------------------------------------------------------
@@ -229,113 +265,106 @@ async function pollWorkflow(
     const batch = dueFeeds.slice(i, i + FEEDS_PER_STEP);
     const batchIndex = Math.floor(i / FEEDS_PER_STEP);
 
-    await step.do(`fetch-batch-${batchIndex}`, async () => {
-      try {
-        using _d1Disposer = rpcDisposer(env.DB);
-        using _analyticsDisposer = rpcDisposer(env.ANALYTICS);
-        const d1 = env.DB;
-        const analytics = env.ANALYTICS;
+    const stepName = `fetch-batch-${batchIndex}`;
+    log.set({ stepName });
+    await step.do(stepName, async () => {
+      const d1 = env.DB;
+      const analytics = env.ANALYTICS;
+      using _d1Disposer = rpcDisposer(d1);
+      using _analyticsDisposer = rpcDisposer(analytics);
 
-        const metrics = createMetrics(
-          analytics,
-          env.ANALYTICS_ENABLED !== "false",
-        );
+      const metrics = createMetrics(
+        analytics,
+        env.ANALYTICS_ENABLED !== "false",
+        log.requestId,
+      );
 
-        const transport: FeedTransport = {
-          get(url, headers) {
-            return fetch(url, {
-              headers,
-              signal: AbortSignal.timeout(15_000),
-            });
-          },
-        };
+      const transport: FeedTransport = {
+        get(url, headers) {
+          return fetch(url, {
+            headers,
+            signal: AbortSignal.timeout(15_000),
+          });
+        },
+      };
 
-        const observer: PollObserver = {
-          publish(event) {
-            switch (event.kind) {
-              case "feedAttemptCompleted":
-                logFeedAttemptCompletion(event, logger);
-                break;
-              case "feedPolled":
-                metrics.recordParse({
-                  feedId: event.feedId,
-                  status:
-                    event.parseStatus === "fallback"
-                      ? ParseStatus.FALLBACK
-                      : ParseStatus.SUCCESS,
-                  durationMs: event.durationMs,
-                  articleCount: event.newItems,
-                });
-                break;
-              case "feedNotModified":
-                break;
-              case "feedRateLimited":
+      const observer: PollObserver = {
+        publish(event) {
+          switch (event.kind) {
+            case "feedAttemptCompleted":
+              logFeedAttemptCompletion(event, env);
+              break;
+            case "feedPolled":
+              metrics.recordParse({
+                feedId: event.feedId,
+                status:
+                  event.parseStatus === "fallback"
+                    ? ParseStatus.FALLBACK
+                    : ParseStatus.SUCCESS,
+                durationMs: event.durationMs,
+                articleCount: event.newItems,
+              });
+              break;
+            case "feedNotModified":
+              break;
+            case "feedRateLimited":
+              metrics.recordFetchError({
+                feedId: event.feedId,
+                httpStatus: 429,
+              });
+              break;
+            case "feedFetchFailed":
+              if (event.status) {
                 metrics.recordFetchError({
                   feedId: event.feedId,
-                  httpStatus: 429,
+                  httpStatus: event.status,
                 });
-                break;
-              case "feedFetchFailed":
-                if (event.status) {
-                  metrics.recordFetchError({
-                    feedId: event.feedId,
-                    httpStatus: event.status,
-                  });
-                }
+              }
 
-                break;
-              case "feedParseFailed":
-                metrics.recordParse({
-                  feedId: event.feedId,
-                  status: ParseStatus.FAILURE,
-                  durationMs: 0,
-                  error: event.error,
-                });
-                break;
-              case "feedDeactivated":
-                break;
-            }
-          },
-        };
+              break;
+            case "feedParseFailed":
+              metrics.recordParse({
+                feedId: event.feedId,
+                status: ParseStatus.FAILURE,
+                durationMs: 0,
+                error: event.error,
+              });
+              break;
+            case "feedDeactivated":
+              break;
+          }
+        },
+      };
 
-        const poller = createFeedPoller(d1, transport, observer, () =>
-          Date.now(),
-        );
+      const poller = createFeedPoller(d1, transport, observer, () =>
+        Date.now(),
+      );
 
-        const settled = await Promise.allSettled(
-          batch.map((feed) =>
-            poller.poll(feed, {
-              cycleRunId,
-              attemptId: attemptIdFor(cycleRunId, feed.id),
-            }),
-          ),
-        );
-
-        try {
-          await metrics.flush();
-        } catch (error) {
-          logger.warn("Feed metrics delivery failed", {
+      const settled = await Promise.allSettled(
+        batch.map((feed) =>
+          poller.poll(feed, {
             cycleRunId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+            attemptId: attemptIdFor(cycleRunId, feed.id),
+          }),
+        ),
+      );
 
-        const rejected = settled.find(
-          (result): result is PromiseRejectedResult =>
-            result.status === "rejected",
-        );
-
-        if (rejected) {
-          throw rejected.reason;
-        }
+      try {
+        await metrics.flush();
       } catch (error) {
-        logger.error(`fetch-batch-${batchIndex} step failed`, {
-          batchIndex,
-          batchSize: batch.length,
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
+        log.set({
+          feedMetricsError:
+            error instanceof Error ? error.message : String(error),
         });
-        throw error;
+      }
+
+      const rejected = settled.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      );
+
+      if (rejected) {
+        throw rejected.reason;
       }
     });
   }
@@ -344,62 +373,52 @@ async function pollWorkflow(
   // Final step: reconcile the durable Cycle Run, then emit optional metrics.
   // ------------------------------------------------------------------
 
-  const summary = await step.do("record-cycle", async () => {
-    try {
-      using _d1Disposer = rpcDisposer(env.DB);
-      using _analyticsDisposer = rpcDisposer(env.ANALYTICS);
+  log.set({ stepName: "record-cycle" });
+  const summary = await step.do(
+    "record-cycle",
+    async (): Promise<PollingCycleSummary> => {
       const d1 = env.DB;
-      const analytics = env.ANALYTICS;
-
-      const metrics = createMetrics(
-        analytics,
-        env.ANALYTICS_ENABLED !== "false",
-      );
-
+      using _d1Disposer = rpcDisposer(d1);
       const cycles = createPollingCycleManager(d1, () => Date.now());
-
       const summary = await cycles.complete(
         cycleRunId,
-        dueFeeds.length,
+        selectedFeeds,
         totalActiveFeeds,
       );
-
-      metrics.recordCycle({
-        totalActiveFeeds,
-        dueFeeds: dueFeeds.length,
-        checkedFeeds: summary.checkedFeeds,
-        newArticles: summary.newItems,
-        failedFeeds: summary.failedFeeds,
-      });
-
       try {
+        const analytics = env.ANALYTICS;
+        using _analyticsDisposer = rpcDisposer(analytics);
+        const metrics = createMetrics(
+          analytics,
+          env.ANALYTICS_ENABLED !== "false",
+          log.requestId,
+        );
+        metrics.recordCycle({
+          totalActiveFeeds,
+          dueFeeds: selectedFeeds,
+          checkedFeeds: summary.checkedFeeds,
+          newArticles: summary.newItems,
+          failedFeeds: summary.failedFeeds,
+        });
         await metrics.flush();
       } catch (error) {
-        logger.warn("Cycle metrics delivery failed", {
-          cycleRunId,
-          error: error instanceof Error ? error.message : String(error),
+        log.set({
+          cycleMetricsError:
+            error instanceof Error ? error.message : String(error),
         });
       }
-
       return summary;
-    } catch (error) {
-      logger.error("record-cycle step failed", {
-        error: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
-      });
-      throw error;
-    }
-  });
+    },
+  );
 
-  logger.info("feed polling cycle complete", {
-    cycleRunId,
+  return {
     totalActiveFeeds,
-    selectedFeeds: dueFeeds.length,
+    selectedFeeds,
     checkedFeeds: summary.checkedFeeds,
     newArticles: summary.newItems,
     failedFeeds: summary.failedFeeds,
     skippedFeeds: summary.skippedFeeds,
-  });
+  };
 }
 
 /** Builds the durable logical attempt ID reused by Workflow step retries. */

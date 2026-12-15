@@ -17,8 +17,7 @@ import {
 import type { InferOutput } from "valibot";
 import { getDb } from "../lib/db";
 import { users } from "../db/schema";
-import type { Logger } from "../lib/logger";
-import { createLogger } from "../lib/logger";
+import type { Logger } from "@workers-powertools/logger";
 import type { Variables } from "../types/context";
 
 // ---------------------------------------------------------------------------
@@ -92,7 +91,7 @@ const JWKS_TTL_MS = 60 * 60 * 1000; // 1 hour
 type AccessContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 export async function accessMiddleware(c: AccessContext, next: Next) {
-  const logger = createLogger({ path: c.req.path });
+  const logger = c.var.log;
   const env = c.env;
 
   // Dev bypass — gated on DEV_MODE; never set in production
@@ -104,6 +103,7 @@ export async function accessMiddleware(c: AccessContext, next: Next) {
       .onConflictDoNothing();
     c.set("userId", DEV_USER_ID);
     c.set("email", DEV_USER_EMAIL);
+    logger.set({ userId: DEV_USER_ID });
 
     return next();
   }
@@ -144,6 +144,7 @@ export async function accessMiddleware(c: AccessContext, next: Next) {
 
   c.set("userId", payload.sub);
   c.set("email", payload.email);
+  logger.set({ userId: payload.sub });
   await next();
 }
 
@@ -155,7 +156,7 @@ async function verifyAccessJwt(
   token: string,
   audience: string,
   issuer: string,
-  logger: ReturnType<typeof createLogger>,
+  logger: Logger,
 ): Promise<AccessJwtPayload | null> {
   const parts = token.split(".");
 
@@ -311,7 +312,7 @@ async function fetchJwks(
     });
 
     if (!res.ok) {
-      logger.error("failed to fetch Access JWKS", { status: res.status });
+      logger.error("failed to fetch Access JWKS", { jwksStatus: res.status });
 
       return null;
     }

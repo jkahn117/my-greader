@@ -46,6 +46,10 @@ export interface AnalyticsReader {
   ): Promise<AnalyticsData>;
 }
 
+// Must match the ANALYTICS binding in cloudflare.config.ts. Powertools 1.0
+// writes requestId to blob5, then the dimensions declared in src/lib/metrics.ts.
+const dataset = "rss_reader_metrics_v2";
+
 interface AeSqlResult {
   data: Array<Record<string, string | number | null>>;
   meta: Array<{ name: string; type: string }>;
@@ -104,42 +108,42 @@ export function createAnalyticsReader(params: {
 
     const [velocityRaw, perfRaw, errorRaw, trendRaw] = await Promise.all([
       query(
-        `SELECT blob5 AS feedId,
+        `SELECT blob6 AS feedId,
                 SUM(double1) AS total_new_articles,
                 ROUND(AVG(double1), 1) AS avg_per_fetch
-         FROM rss_reader_metrics
+         FROM ${dataset}
          WHERE index1 = 'feed_new_articles'
            AND timestamp > NOW() - INTERVAL '30' DAY
-         GROUP BY blob5
+         GROUP BY blob6
          ORDER BY total_new_articles DESC
          LIMIT 20`,
       ),
       query(
-        `SELECT blob5 AS feedId,
+        `SELECT blob6 AS feedId,
                 COUNT(*) AS samples,
                 ROUND(AVG(double1)) AS avg_ms,
                 ROUND(MAX(double1)) AS max_ms
-         FROM rss_reader_metrics
+         FROM ${dataset}
          WHERE index1 = 'feed_parse_duration_ms'
            AND timestamp > NOW() - INTERVAL '7' DAY
-         GROUP BY blob5
+         GROUP BY blob6
          ORDER BY avg_ms DESC
          LIMIT 20`,
       ),
       query(
-        `SELECT blob6 AS httpStatus,
+        `SELECT blob7 AS httpStatus,
                 COUNT(*) AS occurrences,
-                COUNT(DISTINCT blob5) AS affected_feeds
-         FROM rss_reader_metrics
+                COUNT(DISTINCT blob6) AS affected_feeds
+         FROM ${dataset}
          WHERE index1 = 'feed_fetch_error'
            AND timestamp > NOW() - INTERVAL '7' DAY
-         GROUP BY blob6
+         GROUP BY blob7
          ORDER BY occurrences DESC`,
       ),
       query(
         `SELECT toStartOfDay(timestamp) AS day,
                 SUM(double1) AS new_articles
-         FROM rss_reader_metrics
+         FROM ${dataset}
          WHERE index1 = 'feed_new_articles'
            AND timestamp > NOW() - INTERVAL '30' DAY
          GROUP BY day

@@ -11,7 +11,6 @@ import {
   transform,
   union,
 } from "valibot";
-import { createLogger } from "../../lib/logger";
 import { analyticsEnabled, createMetrics } from "../../lib/metrics";
 import { normalizeItemId } from "../../lib/crypto";
 import { createItemStateModule } from "../../feed/item-state";
@@ -34,19 +33,24 @@ const editTagSchema = object({
 });
 
 state.post("/reader/api/0/edit-tag", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/edit-tag",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const metrics = createMetrics(
     c.env.ANALYTICS,
     analyticsEnabled(c.env.ANALYTICS_ENABLED),
+    c.var.log.requestId,
   );
 
   const userId = c.get("userId");
 
   const body = await c.req.parseBody({ all: true });
+  const addTags = Array.isArray(body.a) ? body.a : [body.a];
+  if (addTags.includes("user/-/state/com.google/starred")) {
+    logger.info("edit-tag: save requested", {
+      saveRequested: true,
+      addTagCount: addTags.length,
+    });
+  }
   const parsed = safeParse(editTagSchema, body);
 
   if (!parsed.success) {
@@ -90,10 +94,7 @@ state.post("/reader/api/0/edit-tag", async (c) => {
   }
 
   if (Object.keys(updates).length === 0) {
-    logger.debug("edit-tag: no recognised tag operation", {
-      addTag,
-      removeTag,
-    });
+    logger.debug("edit-tag: no recognised tag operation");
 
     return c.text("OK");
   }
@@ -127,8 +128,7 @@ state.post("/reader/api/0/edit-tag", async (c) => {
   logger.info("edit-tag", {
     requestedCount: itemIds.length,
     changedCount: changedItems.length,
-    addTag,
-    removeTag,
+    changes,
   });
   c.executionCtx.waitUntil(metrics.flush());
 
@@ -145,10 +145,7 @@ const markAllReadSchema = object({
 });
 
 state.post("/reader/api/0/mark-all-as-read", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/mark-all-as-read",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
@@ -171,7 +168,7 @@ state.post("/reader/api/0/mark-all-as-read", async (c) => {
     before: cutoffMs,
   });
 
-  logger.info("mark-all-as-read", { stream: s, count });
+  logger.info("mark-all-as-read", { streamType: scope.type, count });
 
   return c.text("OK");
 });

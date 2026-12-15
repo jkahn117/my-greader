@@ -57,7 +57,7 @@ The SQL templates below assume the logger's JSON fields are exposed as exact key
 
 [SQL JSON lookups](https://developers.cloudflare.com/analytics/sql-api/sql-reference/data-types/#json-fields) use exact top-level keys. A dotted key is not nested traversal. The SQL API restricts JSON operations and aggregate `DISTINCT` on sampled datasets, so these recipes count rows with `COUNT(*)`, not distinct Feeds or attempts. They do not establish exact durable counts.
 
-The Hono wide event adds numeric `status` and `duration_ms` after a handled HTTP request. These are distinct from terminal polling `httpStatus` and `parserStatus`. The request recipes require both wide-event fields so they do not count unrelated error logs or outbound Feed responses. Verify that the selected account dataset supports numeric JSON comparison and `AVG` before enabling them. If not, use the builder's equivalent typed fields or leave that monitor blocked.
+The Hono wide event adds numeric `status` and `durationMs` after a handled HTTP request. These are distinct from terminal polling `httpStatus` and `parserStatus`. The request recipes require both wide-event fields so they do not count unrelated error logs or outbound Feed responses. Verify that the selected account dataset supports numeric JSON comparison and `AVG` before enabling them. If not, use the builder's equivalent typed fields or leave that monitor blocked.
 
 ## Create threshold monitors
 
@@ -76,7 +76,7 @@ WHERE accountTag = '<ACCOUNT_TAG>'
   AND attributes['message'] = 'feed polling workflow failed'
 ```
 
-Set `value >= 1` over ten minutes and route it as an urgent infrastructure investigation. This message comes from the [Workflow's outer catch](../../src/workflows/feed_polling.ts), after an error escapes its steps. Earlier `get-due-feeds step failed`, `fetch-batch-N step failed`, and `record-cycle step failed` logs can be retried and are not equivalent to a final Workflow failure.
+Set `value >= 1` over ten minutes and route it as an urgent infrastructure investigation. This message comes from the [Workflow's outer catch](../../src/workflows/feed_polling.ts), after an error escapes its steps. Use `stepName` to identify the failing step and `cycleRunId` to look up the Workflow.
 
 Use the log's `cycleRunId` to correlate the Cycle Run and its Feed attempts with D1-backed application evidence. This is also the available log signal for a Cycle Run infrastructure error, not a separate guaranteed durable error event. The optional Analytics Engine `cycle_error` metric is not a Workers Logs event name. Do not configure a duplicate monitor by inventing `cycle_run_error`, and do not infer overall Workflow failure from a failed individual Feed.
 
@@ -133,7 +133,7 @@ FROM logs.workersLogs
 WHERE accountTag = '<ACCOUNT_TAG>'
   AND timestamp >= NOW() - INTERVAL '10' MINUTE
   AND scriptName = 'my-greader'
-  AND attributes['duration_ms'] >= 0
+  AND attributes['durationMs'] >= 0
   AND attributes['status'] >= 500
 ```
 
@@ -144,12 +144,12 @@ For platform invocation errors that prevent a wide event, create an additional b
 ### Detect slow handled requests
 
 ```sql
-SELECT AVG(attributes['duration_ms']) AS value
+SELECT AVG(attributes['durationMs']) AS value
 FROM logs.workersLogs
 WHERE accountTag = '<ACCOUNT_TAG>'
   AND timestamp >= NOW() - INTERVAL '10' MINUTE
   AND scriptName = 'my-greader'
-  AND attributes['duration_ms'] >= 0
+  AND attributes['durationMs'] >= 0
   AND attributes['status'] >= 100
 ```
 
@@ -161,7 +161,7 @@ Use email for the initial warnings. [Monitor destinations](https://developers.cl
 
 After a representative week, record normal request counts, scheduled and manual polling volume, failed Feed distribution, parser failures, and 429 volume. Adjust thresholds to that evidence. A threshold on total events does not automatically enforce a minimum number of affected Feeds. Keep isolated upstream problems at warning severity, and escalate correlated multi-Feed failures or platform invocation failures. Check repeat frequency separately from execution frequency. Do not assume a recovery notification is sent unless verified.
 
-Do not create a missing-Cycle-Run alert from these logs. The monitor contract says that no returned rows means no signal, and a zero count does not prove that ingestion or scheduled execution is healthy. The empty-selection Workflow path also returns without the normal `feed polling cycle complete` log. Reliable absence detection is not established here. Inspect the latest durable Cycle Run in Overview instead. An independently verified heartbeat would be separate work.
+Do not create a missing-Cycle-Run alert from these logs. The monitor contract says that no returned rows means no signal, and a zero count does not prove that ingestion or scheduled execution is healthy. Even empty runs emit a `pollCycle` event with `selectedFeeds: 0`. Check `dispatch.sentIds` and `dispatch.error` for summary delivery. Reliable absence detection is not established here. Inspect the latest durable Cycle Run in Overview instead. An independently verified heartbeat would be separate work.
 
 ## Build an operations Custom Dashboard
 
@@ -172,15 +172,15 @@ Do not create a missing-Cycle-Run alert from these logs. The monitor contract sa
 | Panel | Dataset and metric | Filters and grouping |
 | --- | --- | --- |
 | Worker traffic and invocation failures | Workers Observability Logs, **Events**, timeseries at a ten-minute interval | Script name `my-greader`; restrict **Event type** to invocation logs, identified in Workers Logs by `$cloudflare.$metadata.type = "cf-worker-event"`. Group by the platform **Outcome**. Select observed error outcomes for a separate error stat. Do not mix console logs into the invocation denominator. |
-| HTTP errors and request count | Logs, event count, timeseries | Require the confirmed wide-event fields `duration_ms >= 0` and `status >= 100`. Add a second series with `status >= 500`. Group by status. Use the same base population for any error percentage. |
-| Request handling latency | Logs, average `duration_ms`, timeseries | Use the same wide-event filters. Add route or message grouping only if the field browser exposes a useful non-sensitive value. Label the metric in milliseconds. |
+| HTTP errors and request count | Logs, event count, timeseries | Require the confirmed wide-event fields `durationMs >= 0` and `status >= 100`. Add a second series with `status >= 500`. Group by status. Use the same base population for any error percentage. |
+| Request handling latency | Logs, average `durationMs`, timeseries | Use the same wide-event filters. Add route or message grouping only if the field browser exposes a useful non-sensitive value. Label the metric in milliseconds. |
 | Platform invocation duration | Workers Observability Logs, **Duration** or **Wall time**, timeseries | Script name and invocation event type; restrict **Trigger** to HTTP fetch invocations. Use available percentiles and group by status or outcome. Label the chosen metric and unit exactly as shown. Do not combine Workflow step duration with HTTP latency. |
-| Workflow and Cycle Run infrastructure errors | Logs, event count, timeseries and a recent-event table | Message equals `feed polling workflow failed`; show `cycleRunId` and time. Inspect step-error messages separately for retry context. There is no separate guaranteed Cycle Run error event. |
+| Workflow and Cycle Run infrastructure errors | Logs, event count, timeseries and a recent-event table | Message equals `feed polling workflow failed`; show `cycleRunId` and time. Include `stepName` when present. There is no separate guaranteed Cycle Run error event. |
 | Terminal Feed-attempt outcomes | Logs, event count, stacked timeseries at a 30-minute interval | `eventName = "feed_attempt_completed"`; group by terminal `outcome`, not the platform invocation outcome. |
 | Failed and parser-failed Feeds | Logs, event count, Top List | Terminal event filter plus `outcome = "failed"`; group by `feedId` and `errorClass`. Add a parser series with `parserStatus = "failure"`. Inspect `fallback` separately. |
 | Rate-limited Feeds | Logs, event count, Top List | Terminal event filter plus `outcome = "rate_limited"` and `httpStatus = 429`; group by `feedId`. |
 
-Select the actual custom field names and typed filter values discovered earlier. If custom grouping is unavailable in the account's chart source, retain a filtered Logs table and record the missing panel capability. Do not substitute a generic error-level count for terminal failures. The terminal event has no duration field, so these recipes do not invent a per-Feed fetch-latency chart.
+Select the actual custom field names and typed filter values discovered earlier. If custom grouping is unavailable in the account's chart source, retain a filtered Logs table and record the missing panel capability. Do not substitute a generic error-level count for terminal failures. The terminal event's `durationMs` measures logging after the attempt, not Feed fetch latency.
 
 Change the time range to a recent polling window and confirm the panels populate where matching retained events exist. Check Feed IDs against application Feed detail and compare the latest Cycle Run with Overview. Empty charts outside retention are not evidence of no historical errors. Keep inbound domain traffic panels separate and label them as inbound only.
 

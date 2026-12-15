@@ -9,7 +9,6 @@ import {
   string,
   trim,
 } from "valibot";
-import { createLogger } from "../../lib/logger";
 import { analyticsEnabled, createMetrics } from "../../lib/metrics";
 import { createSubscriptionLifecycle } from "../../feed/subscriptions";
 import type { SubObserver } from "../../feed/subscriptions";
@@ -22,10 +21,7 @@ const subs = new Hono<{ Bindings: Env; Variables: Variables }>();
 // ---------------------------------------------------------------------------
 
 subs.get("/reader/api/0/subscription/list", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/subscription/list",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
@@ -53,10 +49,7 @@ subs.get("/reader/api/0/subscription/list", async (c) => {
 // ---------------------------------------------------------------------------
 
 subs.get("/reader/api/0/tag/list", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/tag/list",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const lifecycle = createSubscriptionLifecycle(c.env.DB, {
     publish: () => {},
@@ -89,10 +82,7 @@ const quickaddSchema = object({
 });
 
 subs.post("/reader/api/0/subscription/quickadd", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/subscription/quickadd",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
@@ -111,7 +101,6 @@ subs.post("/reader/api/0/subscription/quickadd", async (c) => {
   try {
     const result = await lifecycle.subscribe(userId, feedUrl);
     logger.info("quickadd subscribed", {
-      feedUrl,
       feedId: result.feedId,
     });
 
@@ -138,14 +127,12 @@ const subscriptionEditSchema = object({
 });
 
 subs.post("/reader/api/0/subscription/edit", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/subscription/edit",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const metrics = createMetrics(
     c.env.ANALYTICS,
     analyticsEnabled(c.env.ANALYTICS_ENABLED),
+    c.var.log.requestId,
   );
 
   const userId = c.get("userId");
@@ -155,7 +142,9 @@ subs.post("/reader/api/0/subscription/edit", async (c) => {
 
   if (!parsed.success) {
     logger.warn("subscription/edit bad request", {
-      errors: parsed.issues,
+      invalidFields: ["ac", "s", "t", "a", "r"].filter((field) =>
+        parsed.issues.some((issue) => issue.path?.[0]?.key === field),
+      ),
     });
 
     return c.text("Error", 400);
@@ -170,7 +159,7 @@ subs.post("/reader/api/0/subscription/edit", async (c) => {
       switch (event.kind) {
         case "subscribed":
           logger.info("subscribed", {
-            feedUrl: event.feedUrl,
+            feedId: event.feedId,
             folder: event.folder,
           });
           metrics.recordSubscription({

@@ -113,6 +113,8 @@ The former server-rendered `/app/metrics` and `/app/timeline` pages and top-leve
 
 ## Updating an existing deployment
 
+The Powertools 1.0 upgrade switches the `ANALYTICS` binding to `rss_reader_metrics_v2`. Cloudflare creates the dataset on the first write. No Analytics Engine migration or new token is needed. Overview's optional 30-day ingest trend starts over as new data arrives. D1-backed activity and Feed history are unchanged.
+
 ### Set up the GitHub release environment
 
 PR checks need no Cloudflare credentials. Configure GitHub once before the first manual release of an existing Worker. For a new installation, finish [Fresh deployment](#fresh-deployment) first. The workflow does not provision missing resources or apply migrations.

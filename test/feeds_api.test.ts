@@ -308,7 +308,7 @@ describe("feed detail + deactivation", () => {
 
       expect(terminalEvents).toHaveLength(1);
       const output = terminalEvents[0] ?? "";
-      expect(output).toContain('"level":"INFO"');
+      expect(output).toContain('"level":"info"');
       expect(output).toContain('"cycleRunId":"cancel-cycle"');
       expect(output).toContain(`"attemptId":"cancel-cycle:${feedId}"`);
       expect(output).toContain(`"feedId":"${feedId}"`);

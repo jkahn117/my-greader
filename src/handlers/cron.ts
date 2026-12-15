@@ -1,96 +1,89 @@
+import { createLogger } from "@workers-powertools/logger";
 import { createApiTokenLifecycle } from "../domain/tokens";
-import { createLogger } from "../lib/logger";
 import type { PollTriggerReason } from "../feed/poll";
 import { createRetentionManager } from "../feed/retention";
-
-// ---------------------------------------------------------------------------
-// Entry point — dispatches on cron schedule string
-// ---------------------------------------------------------------------------
 
 type CronEnv = Pick<Env, "DB"> & {
   ITEM_RETENTION_DAYS: string;
 };
 
-type PollingWorkflow = Pick<Cloudflare.Exports["FeedPollingWorkflow"], "create">;
+type PollingWorkflow = Pick<
+  Cloudflare.Exports["FeedPollingWorkflow"],
+  "create"
+>;
 
-export async function scheduled(
-  event: Pick<ScheduledEvent, "cron">,
-  env: CronEnv,
-  workflow: PollingWorkflow,
-): Promise<void> {
-  switch (event.cron) {
+/** Maps deployed schedules to their log operation names. */
+function cronOperation(cron: string) {
+  switch (cron) {
     case "*/30 * * * *":
-      await triggerFeedPollingWorkflow(workflow);
-
-      return;
+      return "triggerPolling";
     case "0 3 * * 1":
-      await purgeRevokedTokens(env);
-
-      return purgeRetention(env);
+      return "weeklyCleanup";
     default:
-      createLogger().warn("unknown cron schedule", { cron: event.cron });
+      return "unknownCron";
   }
 }
 
-// ---------------------------------------------------------------------------
-// Trigger the FeedPollingWorkflow
-// ---------------------------------------------------------------------------
+/** Dispatches scheduled work and emits one event for its outcome. */
+export async function scheduled(
+  event: Pick<ScheduledController, "cron">,
+  env: CronEnv,
+  ctx: ExecutionContext,
+  workflow: PollingWorkflow,
+): Promise<void> {
+  const operation = cronOperation(event.cron);
+  const log = createLogger({ service: "my-greader", operation, env, ctx });
+  log.set({ cron: event.cron });
 
+  try {
+    switch (operation) {
+      case "triggerPolling": {
+        const instanceId = await triggerFeedPollingWorkflow(workflow);
+        log.info("feed polling workflow started", {
+          instanceId,
+          triggerReason: "scheduled",
+        });
+        return;
+      }
+      case "weeklyCleanup": {
+        const itemRetentionDays = Number.parseInt(
+          env.ITEM_RETENTION_DAYS ?? "30",
+          10,
+        );
+        log.set({ itemRetentionDays });
+        const purgedTokens = await createApiTokenLifecycle(
+          env.DB,
+        ).purgeRevoked();
+        log.set({ purgedTokens });
+        const result = await createRetentionManager(env.DB).purge(
+          itemRetentionDays,
+        );
+        log.set({ ...result });
+
+        if (result.itemsBacklogRemaining || result.cycleRunsBacklogRemaining) {
+          log.warn("retention backlog remains");
+        } else {
+          log.info("purged retained data");
+        }
+        return;
+      }
+      case "unknownCron":
+        log.warn("unknown cron schedule");
+    }
+  } catch (error) {
+    log.error("cron operation failed", { error });
+    throw error;
+  } finally {
+    log.emit();
+  }
+}
+
+/** Starts polling for a cron or dashboard caller, which owns the outcome log. */
 export async function triggerFeedPollingWorkflow(
   workflow: PollingWorkflow,
   triggerReason: PollTriggerReason = "scheduled",
 ): Promise<string> {
-  const logger = createLogger({
-    cron:
-      triggerReason === "forced"
-        ? "triggerForcePollingWorkflow"
-        : "triggerFeedPollingWorkflow",
-  });
-
-  const instance = await workflow.create({
-    params: { triggerReason },
-  });
-
-  logger.info("feed polling workflow started", {
-    instanceId: instance.id,
-    triggerReason,
-  });
+  const instance = await workflow.create({ params: { triggerReason } });
 
   return instance.id;
-}
-
-// ---------------------------------------------------------------------------
-// Item and operational-history cleanup — runs weekly (Mondays 03:00 UTC)
-// ---------------------------------------------------------------------------
-
-async function purgeRetention(
-  env: Pick<CronEnv, "DB" | "ITEM_RETENTION_DAYS">,
-): Promise<void> {
-  const logger = createLogger({ cron: "purgeRetention" });
-
-  const itemRetentionDays = Number.parseInt(
-    env.ITEM_RETENTION_DAYS ?? "30",
-    10,
-  );
-
-  const retention = createRetentionManager(env.DB);
-  const result = await retention.purge(itemRetentionDays);
-
-  logger.info("purged retained data", { itemRetentionDays, ...result });
-
-  if (result.itemsBacklogRemaining || result.cycleRunsBacklogRemaining) {
-    logger.warn("retention backlog remains", { itemRetentionDays, ...result });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Revoked token cleanup — runs as part of the weekly cron
-// ---------------------------------------------------------------------------
-
-async function purgeRevokedTokens(env: Pick<CronEnv, "DB">): Promise<void> {
-  const logger = createLogger({ cron: "purgeRevokedTokens" });
-  const tokenLifecycle = createApiTokenLifecycle(env.DB);
-  const deleted = await tokenLifecycle.purgeRevoked();
-
-  logger.info("purged revoked tokens", { deleted });
 }

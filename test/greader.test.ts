@@ -74,10 +74,20 @@ describe("Reader authentication", () => {
     });
     expect(login.status).toBe(200);
     const token = (await login.text()).split("Auth=")[1].trim();
-    const info = await fetchApi("/api/greader.php/reader/api/0/user-info", {
-      headers: auth(token),
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const route = "/api/greader.php/reader/api/0/user-info";
+    const info = await fetchApi(route, {
+      headers: { ...auth(token), "cf-ray": "reader-user-info-ray" },
     });
     expect(info.status).toBe(200);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({
+      level: "info",
+      message: `GET ${route}`,
+      requestId: "reader-user-info-ray",
+      route,
+      status: 200,
+    });
     expect(await info.json()).toEqual({
       userId: "dev-user-id",
       userEmail: "dev@localhost",
@@ -193,9 +203,12 @@ describe("Subscriptions", () => {
   });
 
   it("quickadd returns the Stream ID of the resulting Subscription", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const response = await post("subscription/quickadd", {
       quickadd: FEED_URL,
     });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0][0])).not.toContain(FEED_URL);
     expect(response.status).toBe(200);
     const body = await response.json<{ streamId: string }>();
     expect(body).toMatchObject({
@@ -210,24 +223,36 @@ describe("Subscriptions", () => {
 });
 
 describe("Stream contents", () => {
-  it.each(["contents", "items/ids"])(
-    "omits sensitive query values from stream/%s logs",
-    async (endpoint) => {
+  it.each([
+    ["", "contents"],
+    ["/api/greader.php", "items/ids"],
+  ])(
+    "logs the matched %s Reader route without query values for stream/%s",
+    async (mount, endpoint) => {
       await seedItem(await seedFeed());
-      const path = `/api/greader.php/reader/api/0/stream/${endpoint}?s=${READING_LIST}&n=1`;
+      const route = `${mount}/reader/api/0/stream/${endpoint}`;
+      const path = `${route}?s=${READING_LIST}&n=1`;
       const baseline = await fetchApi(path, { headers: auth() });
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       const response = await fetchApi(
         `${path}&continuation=continuationSecret73&access_token=queryTokenSecret73`,
-        { headers: auth() },
+        { headers: { ...auth(), "x-request-id": "reader-stream-request" } },
       );
       expect(response.status).toBe(200);
       expect(await response.text()).toBe(await baseline.text());
-      const output = log.mock.calls.flat().join("\n");
-      expect(output).toContain(`stream/${endpoint}`);
-      expect(output).toContain('"message":"GET /*"');
+      expect(log).toHaveBeenCalledTimes(1);
+      const output = String(log.mock.calls[0][0]);
+      expect(JSON.parse(output)).toMatchObject({
+        level: "info",
+        message: `stream/${endpoint}`,
+        requestId: "reader-stream-request",
+        route,
+        status: 200,
+        durationMs: expect.any(Number),
+        userId: "dev-user-id",
+      });
       expect(output).not.toMatch(
-        /continuationSecret73|queryTokenSecret73|reading-list/,
+        /continuationSecret73|queryTokenSecret73|reading-list|reader-test-token/,
       );
     },
   );
@@ -448,11 +473,30 @@ describe("edit-tag", () => {
     const feed = await seedFeed();
     const id = await seedItem(feed);
     await seedItem(feed, 2);
-    await mutate("edit-tag", { i: ITEM + id, a: STARRED });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const form = { i: ITEM + id, a: STARRED, diagnostic: "form-field" };
+    await mutate("edit-tag", { ...form, T: "dummy-edit-token" });
+    expect(log).toHaveBeenCalledTimes(1);
+    const output = String(log.mock.calls[0][0]);
+    expect(JSON.parse(output)).toMatchObject({
+      saveRequested: true,
+      requestedCount: 1,
+      changedCount: 1,
+      changes: { isStarred: true },
+      requestLogs: [
+        { level: "info", message: "edit-tag: save requested" },
+        { level: "info", message: "edit-tag" },
+      ],
+    });
+    expect(output).not.toMatch(/dummy-edit-token|form-field/);
     expect(await get(starred)).toMatchObject({
       items: [{ id: ITEM + id, categories: [READING_LIST, STARRED] }],
     });
+    log.mockClear();
     await mutate("edit-tag", { i: id, r: STARRED });
+    expect(log.mock.calls.flat().join("\n")).not.toContain(
+      "edit-tag: save requested",
+    );
     expect(await get(starred)).toMatchObject({ items: [] });
   });
 

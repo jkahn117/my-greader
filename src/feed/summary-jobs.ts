@@ -1,7 +1,8 @@
 import { fixtureInference, fixturePage } from "./summary-fixtures";
 import { retrieveArticle } from "./article";
 import type { ArticleFetch } from "./article";
-import { logger } from "../lib/logger";
+import { createLogger } from "@workers-powertools/logger";
+import type { Logger } from "@workers-powertools/logger";
 import { selectedModel, summaryModels } from "../shared/summary-settings";
 import { prepareInference } from "./summary-inference";
 import type { SummarySource } from "./summary-inference";
@@ -27,6 +28,13 @@ type Runner = (
   input: SummaryInput,
   options: GatewayOptions,
 ) => Promise<ModelResponse>;
+interface SummaryAI {
+  run(
+    model: string,
+    input: SummaryInput,
+    options: { gateway: GatewayOptions },
+  ): Promise<ModelResponse>;
+}
 interface Job extends SummarySource {
   model: string;
   url: string | null;
@@ -196,13 +204,21 @@ export async function processSummary(
   run: Runner,
   clock = Date.now,
   fetchArticle: ArticleFetch = fetch,
+  log?: Logger,
 ) {
   const db = env.DB;
   const claim = crypto.randomUUID();
   const job = await claimJob(db, id, claim, clock());
   if (!job) {
+    log?.set({ outcome: "not_claimed" });
     return false;
   }
+  const model = selectedModel(summaryModels(env.AI_SUMMARY_MODELS), job.model);
+  log?.set({
+    job: { hostname: job.hostname, attempt: job.attempts },
+    requiresRetrieval: job.requiresRetrieval === 1,
+    model,
+  });
 
   // A retry clears the claim but deliberately keeps its reservation.
   async function finish(
@@ -210,6 +226,9 @@ export async function processSummary(
     diagnostic: string | null,
     result?: SummaryResult,
   ) {
+    const prompt = result?.usage?.prompt_tokens ?? null;
+    const completion = result?.usage?.completion_tokens ?? null;
+    log?.set({ diagnostic, tokens: { prompt, completion } });
     const now = clock();
     const updated = await db
       .prepare(`UPDATE item_summaries SET status = ?, diagnostic = ?, summary = ?,
@@ -221,15 +240,22 @@ export async function processSummary(
         diagnostic,
         result?.text ?? null,
         status,
-        result?.usage?.prompt_tokens ?? null,
-        result?.usage?.completion_tokens ?? null,
+        prompt,
+        completion,
         status === "pending" ? null : now,
         id,
         claim,
         now,
       )
       .run();
-    return updated.meta.changes === 1 && status === "pending";
+    const outcome =
+      updated.meta.changes !== 1
+        ? "not_claimed"
+        : status === "pending"
+          ? "retry"
+          : status;
+    log?.set({ outcome });
+    return outcome === "retry";
   }
 
   if (!job.enabled) {
@@ -238,7 +264,6 @@ export async function processSummary(
   if (job.overLimit) {
     return finish("skipped", "Daily limit reached");
   }
-  const model = selectedModel(summaryModels(env.AI_SUMMARY_MODELS), job.model);
   if (!model) {
     return finish(
       "failed",
@@ -289,13 +314,9 @@ export async function processSummary(
         httpStatus !== 408 &&
         httpStatus !== 429);
     const retry = !permanent && job.attempts < MAX_ATTEMPTS;
-    logger.warn("AI inference request failed", {
-      itemId: id,
-      hostname: job.hostname,
-      model,
-      attempt: job.attempts,
-      retry,
-      ...failure,
+    log?.warn("AI inference request failed", {
+      providerCode: failure.providerCode,
+      httpStatus,
     });
     return finish(retry ? "pending" : "failed", failure.diagnostic);
   }
@@ -311,12 +332,12 @@ export async function consumeSummaries(
   env: Pick<
     Env,
     | "DB"
-    | "AI"
     | "AI_GATEWAY_ID"
     | "AI_SUMMARY_MODELS"
     | "DEV_MODE"
     | "SUMMARY_DEMO_PAGE"
-  >,
+  > & { AI: SummaryAI },
+  ctx: ExecutionContext,
 ) {
   const request: ArticleFetch =
     env.DEV_MODE === "true"
@@ -327,22 +348,35 @@ export async function consumeSummaries(
       ? async (model, input) => fixtureInference(model, input)
       : (model, input, gateway) => env.AI.run(model, input, { gateway });
   for (const message of batch.messages) {
-    if (
-      typeof message.body !== "string" ||
-      !/^[a-f0-9]{64}$/.test(message.body)
-    ) {
-      message.ack();
-      continue;
-    }
+    const log = createLogger({
+      service: "my-greader",
+      operation: "summarizeItem",
+      env,
+      ctx,
+    });
+    log.set({ delivery: { attempts: message.attempts } });
     try {
-      if (await processSummary(env, message.body, run, Date.now, request)) {
+      const id = message.body;
+      if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id)) {
+        log.set({ outcome: "invalid_body" });
+        message.ack();
+        continue;
+      }
+      log.set({ item: { id } });
+      if (await processSummary(env, id, run, Date.now, request, log)) {
         message.retry({ delaySeconds: 60 });
       } else {
         message.ack();
       }
-    } catch {
-      logger.warn("Summary storage unavailable", { itemId: message.body });
+    } catch (error) {
+      log.set({ outcome: "retry", diagnostic: "Summary storage unavailable" });
+      log.error("Summary storage unavailable", {
+        error,
+        fix: "Check the D1 binding and database availability.",
+      });
       message.retry({ delaySeconds: 60 });
+    } finally {
+      log.emit();
     }
   }
 }

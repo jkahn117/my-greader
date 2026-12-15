@@ -13,7 +13,6 @@ import {
   createApiTokenLifecycle,
 } from "../domain/tokens";
 import type { ApiTokenSummary as DomainApiTokenSummary } from "../domain/tokens";
-import { createLogger } from "../lib/logger";
 import type {
   ApiTokenSummary,
   GenerateTokenResponse,
@@ -44,7 +43,7 @@ function toSummary(row: DomainApiTokenSummary): ApiTokenSummary {
 
 handler.get("/app/api/tokens", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/tokens", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -68,10 +67,7 @@ handler.get("/app/api/tokens", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "tokens list failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("tokens list failed", { error });
 
     return c.json({ error: "failed to load tokens" }, 500);
   }
@@ -87,7 +83,7 @@ const GenerateBody = object({
 
 handler.post("/app/api/tokens", async (c) => {
   const userId = c.get("userId");
-  const logger = createLogger({ path: "/app/api/tokens", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -124,10 +120,10 @@ handler.post("/app/api/tokens", async (c) => {
 
     return c.json(response, 201);
   } catch (error) {
-    logger.error(
-      "token generation failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    // D1 error messages may include the token hash among the bound values.
+    logger.error("token generation failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
 
     return c.json({ error: "failed to generate token" }, 500);
   }
@@ -140,7 +136,7 @@ handler.post("/app/api/tokens", async (c) => {
 handler.delete("/app/api/tokens/:id", async (c) => {
   const userId = c.get("userId");
   const { id } = c.req.param();
-  const logger = createLogger({ path: "/app/api/tokens/:id", userId });
+  const logger = c.var.log;
 
   if (!c.env.DB) {
     return c.json({ error: "database unavailable" }, 503);
@@ -177,10 +173,7 @@ handler.delete("/app/api/tokens/:id", async (c) => {
 
     return c.json(response);
   } catch (error) {
-    logger.error(
-      "token revoke failed",
-      error instanceof Error ? error : { err: String(error) },
-    );
+    logger.error("token revoke failed", { error });
 
     return c.json({ error: "failed to revoke token" }, 500);
   }

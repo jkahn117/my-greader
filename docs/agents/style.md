@@ -19,9 +19,10 @@ Project-specific conventions that extend the global baseline.
 
 ## Logging
 
-- Use the structured JSON logger: `import { createLogger } from "../lib/logger"`
-- Always pass request context via `logger.child({ rayId, userId, path })`
-- **Never** use `console.log` directly in handlers
+- In Hono handlers, log through `c.var.log`. The middleware emits the request event after the handler returns. Add safe request-wide fields with `log.set()`.
+- Outside HTTP, create a logger for the unit of work with `createLogger` from `@workers-powertools/logger`. Pass it to helpers that need it. Call `log.emit()` when the work finishes.
+- Pass `log.requestId` to `createMetrics` so emitted metrics can be correlated with logs.
+- Keep credentials and raw URLs out of log fields. Use the structured logger rather than `console.log` in handlers.
 
 ## Commenting
 

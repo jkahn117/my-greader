@@ -17,7 +17,6 @@ import {
 import type { PollEvent } from "../src/feed/poll";
 import { MAX_FEED_RESPONSE_BYTES } from "../src/feed/response-body";
 import { fetchApi } from "./fixtures/api";
-import { logger } from "../src/lib/logger";
 import { runFeedPollingWorkflow } from "../src/workflows/feed_polling";
 import type {
   PollingWorkflowEnv,
@@ -57,6 +56,17 @@ function attempt(id = "first:feed") {
 
 function cycle(id: string) {
   return db.select().from(cycleRuns).where(eq(cycleRuns.id, id)).get();
+}
+
+function loggedEvents(
+  calls: ReadonlyArray<ReadonlyArray<unknown>>,
+  operation: string,
+): Array<unknown> {
+  return calls.flatMap(([line]) =>
+    typeof line === "string" && line.includes(`"operation":"${operation}"`)
+      ? [JSON.parse(line) as unknown]
+      : [],
+  );
 }
 
 /** Verify the diagnostic actually shown to a subscriber, not only the attempt row. */
@@ -559,10 +569,9 @@ describe("Polling leases and concurrent retries", () => {
       "fetch",
       vi.fn(async () => notModified()),
     );
-    const log = vi.spyOn(logger, "info");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await workflow("replacement");
-    expect(log).toHaveBeenCalledWith(
-      "feed polling attempt completed",
+    expect(loggedEvents(log.mock.calls, "pollFeed")).toContainEqual(
       expect.objectContaining({
         cycleRunId: "old",
         attemptId: "old:feed",
@@ -706,6 +715,8 @@ describe("Polling Workflow", () => {
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValue(undefined);
     const bindings = { SUMMARY_QUEUE: { sendBatch } };
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await workflow("first", "scheduled", bindings);
     expect(await cycle("first")).toMatchObject({
       status: "completed",
@@ -728,6 +739,26 @@ describe("Polling Workflow", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(sendBatch).toHaveBeenCalledTimes(2);
     expect(sendBatch).toHaveBeenLastCalledWith([{ body: pending?.item_id }]);
+    expect(loggedEvents(warn.mock.calls, "pollCycle")).toEqual([
+      expect.objectContaining({
+        cycleRunId: "first",
+        selectedFeeds: 1,
+        dispatch: { sentIds: 0, error: "offline" },
+      }),
+    ]);
+    expect(loggedEvents(info.mock.calls, "pollCycle")).toEqual([
+      expect.objectContaining({
+        cycleRunId: "empty",
+        dispatch: { sentIds: 1 },
+        totalActiveFeeds: 1,
+        selectedFeeds: 0,
+        checkedFeeds: 0,
+        newArticles: 0,
+        failedFeeds: 0,
+        skippedFeeds: 0,
+        triggerReason: "scheduled",
+      }),
+    ]);
   });
 
   it("rejects oversized responses and metadata without losing the next batch", async () => {
@@ -798,33 +829,47 @@ describe("Polling Workflow", () => {
       "fetch",
       vi.fn(async () => new Response(oneItem)),
     );
-    const info = vi.spyOn(logger, "info").mockImplementation((message) => {
-      if (message === "feed polling attempt completed") {
-        throw new Error("logger unavailable");
-      }
-    });
-    await expect(
-      workflow(
-        "retry",
-        "forced",
-        {},
-        {
-          async do(name, run) {
-            const result = await run();
-            if (name === "fetch-batch-0") {
-              throw new Error("lost acknowledgment");
-            }
-            return result;
-          },
-        },
-      ),
-    ).rejects.toThrow("lost acknowledgment");
+    const info = vi
+      .spyOn(console, "log")
+      .mockImplementation((line: unknown) => {
+        if (
+          typeof line === "string" &&
+          line.includes('"operation":"pollFeed"')
+        ) {
+          throw new Error("logger unavailable");
+        }
+      });
+    const completedSteps = new Map<string, Promise<object | void>>();
+    let loseBatchAcknowledgment = true;
+    const step: WorkflowStepRunner = {
+      async do<T extends object | void>(
+        name: string,
+        run: () => Promise<T>,
+      ): Promise<T> {
+        const completed = completedSteps.get(name);
+        if (completed) {
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- A named step keeps its result type on replay.
+          return completed as Promise<T>;
+        }
+        const result = await run();
+        if (name === "fetch-batch-0" && loseBatchAcknowledgment) {
+          loseBatchAcknowledgment = false;
+          throw new Error("lost acknowledgment");
+        }
+        completedSteps.set(name, Promise.resolve(result));
+        return result;
+      },
+    };
+    await expect(workflow("retry", "forced", {}, step)).rejects.toThrow(
+      "lost acknowledgment",
+    );
     expect(await cycle("retry")).toMatchObject({
       status: "running",
       completedAt: null,
       outcome: null,
     });
-    await workflow("retry", "forced");
+    await workflow("retry", "forced", {}, step);
+    await workflow("retry", "forced", {}, step);
     expect(fetch).toHaveBeenCalledOnce();
     expect(await cycle("retry")).toMatchObject({
       status: "completed",
@@ -834,25 +879,30 @@ describe("Polling Workflow", () => {
     expect(await db.select().from(items)).toMatchObject([
       { firstIngestionAttemptId: "retry:feed" },
     ]);
-    expect(
-      info.mock.calls.filter(
-        ([message]) => message === "feed polling attempt completed",
-      ),
-    ).toEqual([
-      [
-        expect.any(String),
-        expect.objectContaining({
-          eventName: "feed_attempt_completed",
-          cycleRunId: "retry",
-          attemptId: "retry:feed",
-          feedId: "feed",
-          outcome: "new_items",
-          httpStatus: 200,
-          parserStatus: "success",
-          newItems: 1,
-          errorClass: null,
-        }),
-      ],
+    expect(loggedEvents(info.mock.calls, "pollFeed")).toEqual([
+      expect.objectContaining({
+        eventName: "feed_attempt_completed",
+        cycleRunId: "retry",
+        attemptId: "retry:feed",
+        feedId: "feed",
+        outcome: "new_items",
+        httpStatus: 200,
+        parserStatus: "success",
+        newItems: 1,
+        errorClass: null,
+      }),
+    ]);
+    expect(loggedEvents(info.mock.calls, "pollCycle")).toEqual([
+      expect.objectContaining({
+        cycleRunId: "retry",
+        totalActiveFeeds: 1,
+        selectedFeeds: 1,
+        checkedFeeds: 1,
+        newArticles: 1,
+        failedFeeds: 0,
+        skippedFeeds: 0,
+        triggerReason: "forced",
+      }),
     ]);
   });
 
@@ -869,20 +919,31 @@ describe("Polling Workflow", () => {
       "fetch",
       vi.fn(async () => notModified()),
     );
-    const info = vi.spyOn(logger, "info");
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(workflow("mixed")).rejects.toThrow("conflicting identity");
     expect(await cycle("mixed")).toMatchObject({
       status: "running",
       completedAt: null,
     });
-    expect(info).toHaveBeenCalledWith(
-      "feed polling attempt completed",
+    expect(loggedEvents(info.mock.calls, "pollFeed")).toEqual([
       expect.objectContaining({
         attemptId: "mixed:feed",
         outcome: "not_modified",
         httpStatus: 304,
       }),
-    );
+    ]);
+    expect(loggedEvents(info.mock.calls, "pollCycle")).toEqual([]);
+    expect(loggedEvents(error.mock.calls, "pollCycle")).toEqual([
+      expect.objectContaining({
+        cycleRunId: "mixed",
+        triggerReason: "scheduled",
+        stepName: "fetch-batch-0",
+        error: expect.objectContaining({
+          message: expect.stringContaining("conflicting identity"),
+        }),
+      }),
+    ]);
   });
 
   it("keeps failure history and severity when Analytics Engine is unavailable", async () => {
@@ -897,8 +958,9 @@ describe("Polling Workflow", () => {
     const writeDataPoint = vi.fn(() => {
       throw new Error("offline");
     });
-    const warn = vi.spyOn(logger, "warn");
-    const error = vi.spyOn(logger, "error");
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await workflow("outage", "scheduled", {
       ANALYTICS_ENABLED: "true",
       ANALYTICS: { writeDataPoint },
@@ -914,25 +976,39 @@ describe("Polling Workflow", () => {
       errorClass: "http",
       httpStatus: 503,
     });
-    expect(error).toHaveBeenCalledWith(
-      "feed polling attempt completed",
+    expect(loggedEvents(error.mock.calls, "pollFeed")).toEqual([
       expect.objectContaining({
+        cycleRunId: "outage",
         attemptId: "outage:feed",
+        feedId: "feed",
         outcome: "failed",
         errorClass: "http",
         httpStatus: 503,
         newItems: 0,
+        diagnostic: "HTTP 503",
+        error: expect.objectContaining({
+          message: "HTTP 503",
+          why: expect.any(String),
+          fix: expect.any(String),
+        }),
       }),
-    );
-    expect(warn).toHaveBeenCalledWith(
-      "feed polling attempt completed",
+    ]);
+    expect(loggedEvents(warn.mock.calls, "pollFeed")).toEqual([
       expect.objectContaining({
+        cycleRunId: "outage",
         attemptId: "outage:" + other.id,
         outcome: "rate_limited",
         httpStatus: 429,
         errorClass: null,
       }),
-    );
+    ]);
+    expect(loggedEvents(info.mock.calls, "pollCycle")).toEqual([
+      expect.objectContaining({
+        cycleRunId: "outage",
+        checkedFeeds: 2,
+        failedFeeds: 1,
+      }),
+    ]);
   });
 
   it("bounds and redacts network diagnostics in D1, terminal logs and the dashboard", async () => {

@@ -1,23 +1,10 @@
-// Business metrics for Cloudflare Workers.
-// Backed by @workers-powertools/metrics + AnalyticsEngineBackend — writes
-// fire-and-forget data points to Workers Analytics Engine.
-//
-// AE is a Cloudflare-managed store (no R2 accumulation). Data points are
-// written synchronously via writeDataPoint() and queryable via the AE SQL API.
-//
-// Usage:
-//   const metrics = createMetrics(env.ANALYTICS);
-//   metrics.recordParse({ feedId, status: ParseStatus.SUCCESS, durationMs });
-//
-// createMetrics() is a per-call factory so concurrent Workflow steps each
-// get their own isolated instance — avoids dimension bleeding between feeds.
-//
-// Dashboard domain modules read durable metrics, history, and Feed health
-// from D1. Analytics Engine supplies only optional aggregate trends.
-
-import { MetricUnit } from "@workers-powertools/metrics";
-import type { MetricContext, MetricEntry } from "@workers-powertools/metrics";
-import { AnalyticsEngineBackend } from "@workers-powertools/metrics/analytics-engine";
+// Optional business metrics. Durable dashboard history comes from D1.
+import {
+  AnalyticsEngineBackend,
+  createMetrics as createRecorder,
+  defineMetrics,
+  MetricUnit,
+} from "@workers-powertools/metrics";
 
 export enum ParseStatus {
   SUCCESS = "success",
@@ -63,16 +50,33 @@ export interface FetchErrorEvent {
   httpStatus: number;
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
+// Dimension order fixes the column layout from blob6 onward. Keep the reader
+// in src/feed/analytics.ts in sync and append new dimensions at the end.
+const definitions = defineMetrics({
+  feed_parse_duration_ms: {
+    unit: MetricUnit.Milliseconds,
+    dimensions: ["feedId", "status"],
+  },
+  feed_new_articles: { unit: MetricUnit.Count, dimensions: ["feedId"] },
+  feed_parse_failure: {
+    unit: MetricUnit.Count,
+    dimensions: ["feedId", "error"],
+  },
+  article_read: { unit: MetricUnit.Count, dimensions: ["userId", "feedId"] },
+  subscription_change: {
+    unit: MetricUnit.Count,
+    dimensions: ["userId", "action"],
+  },
+  cycle_new_articles: { unit: MetricUnit.Count },
+  cycle_failed_feeds: { unit: MetricUnit.Count },
+  cycle_checked_feeds: { unit: MetricUnit.Count },
+  cycle_error: { unit: MetricUnit.Count, dimensions: ["error"] },
+  feed_fetch_error: {
+    unit: MetricUnit.Count,
+    dimensions: ["feedId", "httpStatus"],
+  },
+});
 
-const METRIC_CONTEXT: MetricContext = {
-  namespace: "rss-reader",
-  serviceName: "my-greader",
-};
-
-// Explicit return type avoids the circular inference error
 interface MetricsApi {
   recordParse(e: ParseEvent): void;
   recordRead(e: ReadEvent): void;
@@ -80,10 +84,6 @@ interface MetricsApi {
   recordCycle(e: CycleEvent): void;
   recordCycleError(e: CycleErrorEvent): void;
   recordFetchError(e: FetchErrorEvent): void;
-  // Flush all buffered entries via the Analytics Engine backend.
-  // AE writes are fire-and-forget (synchronous), so flush() completes
-  // immediately. Still call it to maintain the contract and allow
-  // future backend swaps.
   flush(): Promise<void>;
 }
 
@@ -92,51 +92,38 @@ export function analyticsEnabled(value: string): boolean {
   return value !== "false";
 }
 
-// enabled defaults to true; pass false when ANALYTICS_ENABLED === "false"
+/** Buffers metrics for one unit of work. Pass the logger's requestId, then flush once the work is done. */
 export function createMetrics(
   analyticsBinding: AnalyticsEngineDataset | undefined,
-  enabled = true,
+  enabled: boolean,
+  requestId: string,
 ): MetricsApi {
-  if (!analyticsBinding || !enabled) {
-    // No AE binding in dev, or analytics explicitly disabled — all no-ops
-    return noopMetrics;
-  }
-
-  const backend = new AnalyticsEngineBackend({ binding: analyticsBinding });
-  const pending: Array<MetricEntry> = [];
-
-  // Enqueues a metric entry — does NOT write immediately.
-  // Call flush() to send all pending entries via the backend.
-  function enqueue(
-    name: string,
-    unit: MetricUnit,
-    value: number,
-    dims: Record<string, string> = {},
-  ) {
-    pending.push({
-      name,
-      unit,
-      value,
-      dimensions: { service: "my-greader", ...dims },
-      timestamp: Date.now(),
-    });
-  }
+  const metrics =
+    analyticsBinding && enabled
+      ? createRecorder({
+          definitions,
+          backend: new AnalyticsEngineBackend({ binding: analyticsBinding }),
+          namespace: "rss-reader",
+          service: "my-greader",
+          requestId,
+        })
+      : undefined;
 
   return {
     recordParse(e: ParseEvent) {
-      enqueue("feed_parse_duration_ms", MetricUnit.Milliseconds, e.durationMs, {
+      metrics?.add("feed_parse_duration_ms", e.durationMs, {
         feedId: e.feedId,
         status: e.status,
       });
 
       if (e.articleCount) {
-        enqueue("feed_new_articles", MetricUnit.Count, e.articleCount, {
+        metrics?.add("feed_new_articles", e.articleCount, {
           feedId: e.feedId,
         });
       }
 
       if (e.error) {
-        enqueue("feed_parse_failure", MetricUnit.Count, 1, {
+        metrics?.add("feed_parse_failure", 1, {
           feedId: e.feedId,
           error: e.error.slice(0, 128),
         });
@@ -144,58 +131,42 @@ export function createMetrics(
     },
 
     recordRead(e: ReadEvent) {
-      enqueue("article_read", MetricUnit.Count, 1, {
+      metrics?.add("article_read", 1, {
         userId: e.userId,
         feedId: e.feedId,
       });
     },
 
     recordSubscription(e: SubscriptionEvent) {
-      enqueue("subscription_change", MetricUnit.Count, 1, {
+      metrics?.add("subscription_change", 1, {
         userId: e.userId,
         action: e.action,
       });
     },
 
     recordCycle(e: CycleEvent) {
-      enqueue("cycle_new_articles", MetricUnit.Count, e.newArticles);
-      enqueue("cycle_failed_feeds", MetricUnit.Count, e.failedFeeds);
-      enqueue("cycle_checked_feeds", MetricUnit.Count, e.checkedFeeds);
+      metrics?.add("cycle_new_articles", e.newArticles);
+      metrics?.add("cycle_failed_feeds", e.failedFeeds);
+      metrics?.add("cycle_checked_feeds", e.checkedFeeds);
     },
 
     recordCycleError(e: CycleErrorEvent) {
-      enqueue("cycle_error", MetricUnit.Count, 1, {
+      metrics?.add("cycle_error", 1, {
         error: e.error.slice(0, 128),
       });
     },
 
     recordFetchError(e: FetchErrorEvent) {
-      enqueue("feed_fetch_error", MetricUnit.Count, 1, {
+      metrics?.add("feed_fetch_error", 1, {
         feedId: e.feedId,
         httpStatus: String(e.httpStatus),
       });
     },
 
-    async flush(): Promise<void> {
-      if (pending.length === 0) {
-        return;
-      }
-
-      const entries = pending.splice(0);
-      await backend.write(entries, METRIC_CONTEXT);
+    flush() {
+      return metrics?.flush() ?? Promise.resolve();
     },
   };
 }
 
 export type Metrics = MetricsApi;
-
-// No-op instance for dev / missing binding
-const noopMetrics: MetricsApi = {
-  recordParse: () => {},
-  recordRead: () => {},
-  recordSubscription: () => {},
-  recordCycle: () => {},
-  recordCycleError: () => {},
-  recordFetchError: () => {},
-  flush: () => Promise.resolve(),
-};

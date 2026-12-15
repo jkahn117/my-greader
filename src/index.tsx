@@ -14,8 +14,7 @@ import type { Variables } from "./types/context";
 // Env is inferred from cloudflare.config.ts by `cf workers types`.
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// Enrich logger with request context (correlation ID, CF properties) and create
-// a request-scoped wide event before any route handler runs.
+// Create one wide event per HTTP request and emit it after routing.
 app.use("*", observabilityMiddleware);
 
 // ---------------------------------------------------------------------------
@@ -65,8 +64,9 @@ export default {
   scheduled(
     event: Pick<ScheduledController, "cron">,
     env: Parameters<typeof scheduled>[1],
+    ctx: ExecutionContext,
   ) {
-    return scheduled(event, env, exports.FeedPollingWorkflow);
+    return scheduled(event, env, ctx, exports.FeedPollingWorkflow);
   },
 };
 

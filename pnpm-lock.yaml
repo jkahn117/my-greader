@@ -212,17 +212,14 @@ importers:
         specifier: ^1.171.0
         version: 1.171.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@workers-powertools/hono':
-        specifier: ^0.4.0
-        version: 0.4.0(@workers-powertools/commons@0.2.0)(@workers-powertools/idempotency@0.2.0)(@workers-powertools/logger@0.2.0)(@workers-powertools/metrics@0.4.0)(@workers-powertools/tracer@0.2.0)(hono@4.13.24)
+        specifier: ^1.0.1
+        version: 1.0.1(@workers-powertools/idempotency@1.0.0)(@workers-powertools/logger@1.0.0)(@workers-powertools/metrics@1.0.0)(hono@4.13.24)
       '@workers-powertools/logger':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^1.0.0
+        version: 1.0.0
       '@workers-powertools/metrics':
-        specifier: ^0.4.0
-        version: 0.4.0
-      '@workers-powertools/tracer':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^1.0.0
+        version: 1.0.0
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2262,30 +2259,22 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@workers-powertools/commons@0.2.0':
-    resolution: {integrity: sha512-iBea7HuhzrQEti6kESHBzVxc0wEu086bBgqfotGskTc04+R5rk5Ou+IjdqXb4etfHQmDJXsInf+oq89Buo+ICA==}
-
-  '@workers-powertools/hono@0.4.0':
-    resolution: {integrity: sha512-36qg1Ft4Rk+07MRs+F4vDzNU4qZxK2AYKjIB2qlChpgx/hOtzr2FJ0AGoxGIoY07BeWSpROzqBdVhOt11emAlA==}
+  '@workers-powertools/hono@1.0.1':
+    resolution: {integrity: sha512-aLAitQXFY5i7QWx8PI1Th/44peXykQOyv10C1lTmk9ldoI20v6xvcU6Tazz/QZG6SrM4Rg7p1rgUv+FWyzojlQ==}
     peerDependencies:
-      '@workers-powertools/commons': '>=0.2.0'
-      '@workers-powertools/idempotency': '>=0.2.0'
-      '@workers-powertools/logger': '>=0.2.0'
-      '@workers-powertools/metrics': '>=0.4.0'
-      '@workers-powertools/tracer': '>=0.2.0'
-      hono: ^4.12.16
+      '@workers-powertools/idempotency': ^1.0.0
+      '@workers-powertools/logger': ^1.0.0
+      '@workers-powertools/metrics': ^1.0.0
+      hono: ^4.10.0 || ^5.0.0
 
-  '@workers-powertools/idempotency@0.2.0':
-    resolution: {integrity: sha512-c5QHhdAc3gw/blG1vcPGfPJukHq+zgcpzoe2N15MvjfW3eWBlrGIZTY5OoTr6lpT3cy2kPDunVsTgDaX+nce3w==}
+  '@workers-powertools/idempotency@1.0.0':
+    resolution: {integrity: sha512-w9UB1Ao731E4fPvQOhTOB9F9+fctC9/r07a53B0U/ounRzwhoAFnA3prB47k/w0051DmzFM8b1tnfviHr4bWXA==}
 
-  '@workers-powertools/logger@0.2.0':
-    resolution: {integrity: sha512-dFzjmpiRbz6B1ya3tOyVqJHJIlK5/YkNBhZwdXVlxHT+p7J1P1394EoRX0s9pfKIyZpzpMUBL3a3mlMe1sN+pw==}
+  '@workers-powertools/logger@1.0.0':
+    resolution: {integrity: sha512-OhAtTcOVzdFEmKRZ8qJx5b451G33zMfmx5k6i3Cny9Grf6cvRfVO95hZezA11cHaqEklsDApjbP+mQUKBUlYKQ==}
 
-  '@workers-powertools/metrics@0.4.0':
-    resolution: {integrity: sha512-S9DUbbr67VnrxwhloAJ7xVp0WHnvqwXkYRzRmzGsBtHEKWRH3cyNtw40AlnKv/D1H27XlyGPxRmVl9LSPORxaQ==}
-
-  '@workers-powertools/tracer@0.2.0':
-    resolution: {integrity: sha512-Wt6zeXnWnMoUvKhDy+TpvzpYASRADzCKM5CwN+p/4Bt9L22fmfZuD8VQ0EmAyu1rPvdXkZa/iK1Xmy9QuPBXBw==}
+  '@workers-powertools/metrics@1.0.0':
+    resolution: {integrity: sha512-Xmno2IsS/7PZsNIj+wY7salltcrK32ON33lO0qNiT54Xyeea4q7TF4WEab0EmQyS0Bw8GM8i8VXtGZyH++iMgw==}
 
   '@yuku-toolchain/darwin-arm64@0.30.1':
     resolution: {integrity: sha512-Z5HPRP/iE8PX60dhwCchXBrlX8uHEVKQoBGt9kpJhy0e0iuA00B4vvMabbiL3/DH17wVJoasEFnXGdH30T0/Qw==}
@@ -4668,32 +4657,18 @@ snapshots:
   '@voidzero-dev/vite-plus-win32-x64-msvc@1.10.0':
     optional: true
 
-  '@workers-powertools/commons@0.2.0': {}
-
-  '@workers-powertools/hono@0.4.0(@workers-powertools/commons@0.2.0)(@workers-powertools/idempotency@0.2.0)(@workers-powertools/logger@0.2.0)(@workers-powertools/metrics@0.4.0)(@workers-powertools/tracer@0.2.0)(hono@4.13.24)':
+  '@workers-powertools/hono@1.0.1(@workers-powertools/idempotency@1.0.0)(@workers-powertools/logger@1.0.0)(@workers-powertools/metrics@1.0.0)(hono@4.13.24)':
     dependencies:
-      '@workers-powertools/commons': 0.2.0
-      '@workers-powertools/idempotency': 0.2.0
-      '@workers-powertools/logger': 0.2.0
-      '@workers-powertools/metrics': 0.4.0
-      '@workers-powertools/tracer': 0.2.0
+      '@workers-powertools/idempotency': 1.0.0
+      '@workers-powertools/logger': 1.0.0
+      '@workers-powertools/metrics': 1.0.0
       hono: 4.13.24
 
-  '@workers-powertools/idempotency@0.2.0':
-    dependencies:
-      '@workers-powertools/commons': 0.2.0
+  '@workers-powertools/idempotency@1.0.0': {}
 
-  '@workers-powertools/logger@0.2.0':
-    dependencies:
-      '@workers-powertools/commons': 0.2.0
+  '@workers-powertools/logger@1.0.0': {}
 
-  '@workers-powertools/metrics@0.4.0':
-    dependencies:
-      '@workers-powertools/commons': 0.2.0
-
-  '@workers-powertools/tracer@0.2.0':
-    dependencies:
-      '@workers-powertools/commons': 0.2.0
+  '@workers-powertools/metrics@1.0.0': {}
 
   '@yuku-toolchain/darwin-arm64@0.30.1':
     optional: true

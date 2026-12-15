@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { array, object, safeParse, string, union } from "valibot";
-import { createLogger } from "../../lib/logger";
 import {
   decodeContinuation,
   normalizeItemId,
@@ -37,10 +36,7 @@ interface ItemRefsResponse {
 // cursor pagination and read-state exclusion.
 
 stream.get("/reader/api/0/stream/contents", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/stream/contents",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
@@ -87,10 +83,7 @@ stream.get("/reader/api/0/stream/contents", async (c) => {
 // fetch just the missing articles via stream/items/contents.
 
 stream.get("/reader/api/0/stream/items/ids", async (c) => {
-  const logger = createLogger({
-    path: "/reader/api/0/stream/items/ids",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
@@ -146,10 +139,7 @@ const itemIdsSchema = object({
 });
 
 async function handleStreamItemsContents(c: HonoCtx) {
-  const logger = createLogger({
-    path: "/reader/api/0/stream/items/contents",
-    userId: c.get("userId"),
-  });
+  const logger = c.var.log;
 
   const userId = c.get("userId");
 
