@@ -17,7 +17,7 @@ function cronOperation(cron: string) {
   switch (cron) {
     case "*/30 * * * *":
       return "triggerPolling";
-    case "0 3 * * 1":
+    case "0 3 * * *":
       return "weeklyCleanup";
     default:
       return "unknownCron";

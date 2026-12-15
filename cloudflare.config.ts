@@ -43,7 +43,7 @@ export default {
         retryDelay: 60,
       }),
       triggers.scheduled({ schedule: "*/30 * * * *" }),
-      triggers.scheduled({ schedule: "0 3 * * 1" }),
+      triggers.scheduled({ schedule: "0 3 * * *" }),
     ],
     env: {
       SUMMARY_QUEUE: bindings.queue<string>({ name: summaryQueue }),

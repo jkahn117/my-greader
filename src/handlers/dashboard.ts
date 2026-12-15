@@ -21,7 +21,6 @@ import type { InferOutput } from "valibot";
 import { logFeedAttemptCompletion } from "../lib/polling-telemetry";
 import { createActivityReader } from "../feed/activity";
 import {
-  ATTEMPT_RETENTION_DAYS,
   PROBLEM_WINDOW_DAYS,
   createFeedHistory,
   decodeCursor,
@@ -34,6 +33,7 @@ import {
   isValidTimezone,
   zonedDays,
 } from "../feed/reading";
+import { OPERATIONAL_HISTORY_RETENTION_DAYS } from "../feed/retention";
 import { createSubscriptionLifecycle } from "../feed/subscriptions";
 import type { SubRow } from "../feed/subscriptions";
 import { parseOpml } from "../lib/opml";
@@ -520,7 +520,7 @@ handler.get("/app/api/feeds/:feedId/attempts", async (c) => {
         : subscription.lastSuccessfulPollAt !== null
           ? "legacy"
           : "empty",
-    retentionDays: ATTEMPT_RETENTION_DAYS,
+    retentionDays: OPERATIONAL_HISTORY_RETENTION_DAYS,
     generatedAt: Date.now(),
   };
 
