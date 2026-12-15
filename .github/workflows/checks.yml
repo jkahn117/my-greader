@@ -5,6 +5,7 @@ on:
     branches:
       - next
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +13,8 @@ permissions:
 jobs:
   quality:
     name: quality
+    outputs:
+      release: ${{ steps.target.outputs.release }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -19,6 +22,24 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Protect existing migration files
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Without rename detection, a rename still appears as a deletion.
+          changes=$(git diff --name-status --no-renames --diff-filter=DMRTUXB \
+            "$BASE_SHA...$HEAD_SHA" -- ':(top,glob)drizzle/*.sql')
+          if [[ -n "$changes" ]]; then
+            echo "Existing D1 migrations are immutable. Add a new SQL file instead."
+            printf '%s\n' "$changes"
+            exit 1
+          fi
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -35,6 +56,9 @@ jobs:
       - name: Generate Worker types
         run: pnpm cf-typegen
 
+      - name: Lint
+        run: pnpm lint
+
       - name: Test
         run: pnpm test
 
@@ -50,5 +74,81 @@ jobs:
       - name: Run browser acceptance tests against built Worker
         run: pnpm exec playwright test
 
-      - name: Lint
-        run: pnpm lint
+      - name: Dry run against built Worker
+        run: |
+          node scripts/check-d1-release.ts --validate-build
+          pnpm exec cf deploy --prebuilt --dry-run --no-provision
+
+      - name: Package tested build for a manual release
+        id: target
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          # GitHub expression comparisons ignore case. Match the exact branch here.
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tar -cf "$RUNNER_TEMP/tested-worker.tar" -C .cloudflare output
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload tested build
+        if: steps.target.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-worker
+          path: ${{ runner.temp }}/tested-worker.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  release:
+    needs: quality
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.quality.outputs.release == 'true'
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download tested build
+        uses: actions/download-artifact@v4
+        with:
+          name: tested-worker
+          path: ${{ runner.temp }}
+
+      - name: Unpack tested build
+        run: |
+          mkdir -p .cloudflare
+          tar -xf "$RUNNER_TEMP/tested-worker.tar" -C .cloudflare
+
+      - name: Check production D1 migration history
+        run: node scripts/check-d1-release.ts --check-history
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+
+      - name: Deploy tested build
+        run: pnpm exec cf deploy --prebuilt --no-provision
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -113,16 +113,60 @@ The former server-rendered `/app/metrics` and `/app/timeline` pages and top-leve
 
 ## Updating an existing deployment
 
-Back up production D1 and review pending SQL migrations before updating. Keep the existing database UUID and the ordered `drizzle/*.sql` files. `cf` still uses `d1_migrations` to track applied files. Keep the existing Worker and Workflow names so the deploy updates them in place. Apply pending migrations before deploying the Worker:
+### Set up the GitHub release environment
+
+PR checks need no Cloudflare credentials. Configure GitHub once before the first manual release of an existing Worker. For a new installation, finish [Fresh deployment](#fresh-deployment) first. The workflow does not provision missing resources or apply migrations.
+
+1. In the Cloudflare dashboard, confirm the production account ID and the UUID of the D1 database bound to the Worker. Compare them with `CF_ACCOUNT_ID` and `DB.id` in [cloudflare.config.ts](cloudflare.config.ts). Resolve any mismatch before continuing.
+2. In **My Profile → API Tokens**, [create two tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/). Limit both to the production account. Cloudflare shows each token only once.
+   - For the migration check, select **Start from scratch** and grant **Account → D1 → Read**. The check only reads filenames from `d1_migrations`.
+   - For deployment, start with **Edit Cloudflare Workers** and restrict zone access to the zone that serves the Worker hostname. Review the [template permissions](https://developers.cloudflare.com/fundamentals/api/reference/template/). This project does not use KV or R2, so remove those write permissions. Do not grant D1 Write.
+3. In the GitHub repository, open **Settings → Environments → New environment**. Enter `production` and select **Configure environment**.
+4. Under **Deployment branches and tags**, choose **Selected branches and tags**. Add a **Branch** rule for exactly `main`. Do not add a tag rule. If you want a separate approval before deployment, enable **Required reviewers** where available and select a reviewer who can approve the run.
+5. On the same `production` page, add the first three entries under **Environment secrets** and the last under **Environment variables**. Do not use repository-wide secrets.
+
+| Name | GitHub setting | Value |
+| --- | --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | Production account ID |
+| `CLOUDFLARE_D1_READ_TOKEN` | Secret | D1 read token |
+| `CLOUDFLARE_API_TOKEN` | Secret | Worker deployment token |
+| `CLOUDFLARE_D1_DATABASE_ID` | Variable | Production D1 UUID, not the database name |
+
+Leave `CF_ACCESS_AUD`, `CF_ACCESS_ISSUER`, and the optional analytics token `CF_API_TOKEN` on the Worker. Do not copy them into GitHub or reuse the analytics token for deployment.
+
+From the repository checkout, verify the names without printing values or starting a release:
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm check
-pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
-pnpm deploy
+gh secret list --env production --json name
+gh variable list --env production --json name
 ```
 
-`pnpm deploy` builds the React client and Worker together, then deploys the `.cloudflare/output/` build. Existing Worker secrets are retained. Keep the hostname-wide Access application: it must cover `/app`, `/app/api/*`, and client assets, not just the old management paths. Keep reader bypass policies narrowly scoped to the reader routes, never `/api/*` or `/app/api/*`. Confirm both Access login and Current sync after deployment. These are operator steps, not an indication that this release has passed its checks.
+Check that each name appears in the correct list. These commands do not verify token permissions. **Run workflow** on `main` is a real release, not a dry run.
+
+### Release from `main`
+
+1. In **Actions → Checks**, select **Run workflow**, choose `main`, then select **Run workflow** again. Pull requests to `next` and `main`, and manual runs on other branches, run the local checks but cannot enter the release job. Put schema changes in new `drizzle/*.sql` files. Do not edit, rename, or delete files already in the target branch.
+2. Open the run. If the release job awaits approval, have a reviewer approve it. If the check reports pending D1 migrations, follow the next section. Pending migrations block the release, not the PR. If the check cannot confirm the target or history, fix the cause before trying again. Do not bypass the check or rewrite `d1_migrations` to make it pass.
+3. When the history is current, the release job deploys the same build that passed Playwright, without building again. Confirm Access login and Current sync after deployment. Keep the hostname-wide Access application and scope bypass policies to the reader routes, never `/api/*` or `/app/api/*`.
+
+Use `gh run list --workflow checks.yml --limit 10` to find a run. Read its output with `gh run view <run-id> --log`.
+
+### Back up and apply pending SQL
+
+1. Check out the `main` commit shown in the blocked run on a trusted machine. Install dependencies with `pnpm install --frozen-lockfile`. Review every pending filename in the run log and read its SQL in `drizzle/`. Confirm the migrations can run while the existing Worker is still serving traffic. If not, plan a separate maintenance window before proceeding.
+2. Sign in to the correct Cloudflare account as an operator authorized to manage D1. Verify `<DATABASE_ID>` matches the production `DB` binding and capture a [D1 Time Travel bookmark](https://developers.cloudflare.com/d1/reference/time-travel/) before applying SQL. Record the bookmark with the database UUID. Time Travel has limited retention. If you need a longer-lived backup, also make a [SQL export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and store it securely.
+
+   ```bash
+   pnpm exec cf d1 time-travel get-bookmark <DATABASE_ID>
+   ```
+
+3. Apply the reviewed SQL from that checkout. This command targets remote D1 and applies all pending files in the directory. Do not run it if the target or pending list differs from what you reviewed.
+
+   ```bash
+   pnpm exec cf d1 migrations apply <DATABASE_ID> --dir drizzle
+   ```
+
+4. Start a new **Checks** run on `main`. If `main` has added more migrations, the new run will name them and stop again.
 
 ## Polling and retention
 
@@ -154,7 +198,8 @@ Use the UUID from the `DB` binding in `cloudflare.config.ts`. `--local` uses `.c
 ```bash
 pnpm cf-typegen    # generate types before lint and typecheck on a clean checkout
 pnpm lint          # lint source and tests
-pnpm test          # run both test modes
+pnpm test          # run both Worker test modes and release gate fixtures
+pnpm test:release  # run D1 release gate fixtures without Cloudflare access
 pnpm typecheck     # TypeScript checks
 pnpm build         # CSS + React client + Worker production build
 pnpm check         # lint, test, typecheck, and build
@@ -162,7 +207,7 @@ pnpm format:check  # check formatting without writing files
 pnpm test:browser  # build and run Playwright against the local Worker and client
 ```
 
-Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite without deploying. Vitest uses separate local D1 stores in its development and production-auth modes.
+Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite before the deployment dry run. Vitest uses separate local D1 stores in its development and production-auth modes.
 
 `pnpm dev` delegates to Vite through `cf`. `pnpm cf-typegen` writes `.cloudflare/types/index.d.ts` from the project config. Vite+ reads lint and format settings from `vite.config.ts`. `pnpm studio` opens Drizzle Studio for the default local D1 store. `pnpm format` formats TypeScript files.
 
