@@ -14,12 +14,14 @@
     "test:development": "vp test run --config vitest.config.ts",
     "test:production-auth": "vp test run --config vitest.production.config.ts",
     "test:browser": "pnpm build && playwright test",
+    "test:api": "CF_SEND_TELEMETRY=false pnpm build && pnpm test:api:prebuilt",
+    "test:api:prebuilt": "node --test api-tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check": "pnpm cf-typegen && pnpm lint && pnpm test && pnpm typecheck && pnpm build",
     "cf-typegen": "cf workers types",
     "format": "vp fmt \"src/**/*.{ts,tsx}\" \"test/**/*.{ts,tsx}\"",
     "format:check": "vp fmt --check \"src/**/*.{ts,tsx}\" \"test/**/*.{ts,tsx}\"",
-    "lint": "vp lint src test scripts",
+    "lint": "vp lint src test scripts api-tests",
     "studio": "drizzle-kit studio --config drizzle.local.config.ts"
   },
   "dependencies": {
@@ -53,6 +55,7 @@
   "devDependencies": {
     "@cloudflare/build-output-utils": "1.0.2",
     "@cloudflare/oxlint-config": "^0.2.0",
+    "@cloudflare/test-server": "0.2.0",
     "@cloudflare/vite-plugin": "2.0.3",
     "@cloudflare/vitest-plugin": "^1.11.3",
     "@playwright/test": "^1.66.0",
