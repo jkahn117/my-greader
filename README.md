@@ -207,9 +207,10 @@ pnpm build         # CSS + React client + Worker production build
 pnpm check         # lint, test, typecheck, and build
 pnpm format:check  # check formatting without writing files
 pnpm test:browser  # build and run Playwright against the local Worker and client
+pnpm test:api      # build and run authenticated Reader API tests against HTTP
 ```
 
-Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. CI installs Chromium and runs the same suite before the deployment dry run. Vitest uses separate local D1 stores in its development and production-auth modes.
+Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`. They run the production bundle in local Miniflare with development auth and outbound network blocked. The auth override never goes into the build output. Install Chromium with `pnpm exec playwright install chromium` before running them locally. The Reader API tests start the built Worker locally, seed an isolated D1 database, then exercise login and sync over HTTP with synthetic credentials. `pnpm test:api` builds first; CI runs `pnpm test:api:prebuilt` after the production build so the API and browser suites use the same bundle with independent storage. A Worker startup or binding error means the local server did not become ready; a named scenario failure after startup means an HTTP response or sync result differed from the fixture expectation. Both suites run before the deployment dry run. Vitest uses separate local D1 stores in its development and production-auth modes.
 
 `pnpm dev` delegates to Vite through `cf`. `pnpm cf-typegen` writes `.cloudflare/types/index.d.ts` from the project config. Vite+ reads lint and format settings from `vite.config.ts`. `pnpm studio` opens Drizzle Studio for the default local D1 store. `pnpm format` formats TypeScript files.
 

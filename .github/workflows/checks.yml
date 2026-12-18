@@ -68,6 +68,9 @@ jobs:
       - name: Build production bundle
         run: pnpm build
 
+      - name: Run Reader API acceptance tests against built Worker
+        run: pnpm test:api:prebuilt
+
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
