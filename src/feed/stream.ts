@@ -1,6 +1,6 @@
 /**
- * Stream query module — owns GReader stream scope resolution and
- * paginated item queries.
+ * Stream query module — owns GReader and dashboard Reader Item visibility
+ * and pagination.
  *
  * `createStreamModule(dbBinding)` returns paginated scope queries and
  * ID lookups. It also exports StreamScope, ItemRow, and toGReaderItem
@@ -15,7 +15,13 @@ import { renderSummary } from "./summaries";
 import { getDb } from "../lib/db";
 import { encodeContinuation, toGreaderItemId } from "../lib/crypto";
 import type { ContinuationCursor } from "../lib/crypto";
-import { feeds, items, itemState, subscriptions } from "../db/schema";
+import {
+  feeds,
+  itemFullText,
+  items,
+  itemState,
+  subscriptions,
+} from "../db/schema";
 import type { items as itemsTable } from "../db/schema";
 
 export type StreamType = "feed" | "folder" | "all" | "starred" | "unsupported";
@@ -94,20 +100,21 @@ export interface IdPageResult {
   continuation?: string;
 }
 
-export interface StreamModule {
-  queryPage(params: ScopeParams & { limit: number }): Promise<PageResult>;
-  queryIdPage(params: ScopeParams & { limit: number }): Promise<IdPageResult>;
-  queryByIds(params: {
-    ids: Array<string>;
-    userId: string;
-  }): Promise<Array<ItemRow>>;
+/** Both metadata projections use the last visible Item, not the lookahead row, as the cursor. */
+function itemPage<T extends ItemIdRow>(rows: Array<T>, limit: number) {
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  if (rows.length > limit && last?.publishedAt && last.id) {
+    return {
+      page,
+      continuation: encodeContinuation(last.publishedAt, last.id),
+    };
+  }
+  return { page };
 }
 
-// Returns a stream query module backed by D1.  All queries filter
-// by the user's subscriptions — a client can only see items from
-// feeds they are subscribed to.
-
-export function createStreamModule(dbBinding: D1Database): StreamModule {
+/** Returns D1 Stream queries that all filter to the User's own Subscriptions. */
+export function createStreamModule(dbBinding: D1Database) {
   const d = getDb(dbBinding);
 
   /** Resolves the Feed ID and URL forms accepted by GReader clients. */
@@ -249,22 +256,68 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
       .orderBy(desc(items.publishedAt), desc(items.id))
       .limit(limit + 1);
 
-    const hasMore = rows.length > limit;
+    return itemPage(rows, limit);
+  }
 
-    const page = rows.slice(0, limit);
+  /** Load starred list metadata without reading any body or summary columns. */
+  async function queryStarredPage(
+    userId: string,
+    cursor: ContinuationCursor | null,
+    limit: number,
+  ) {
+    const conditions = await resolveScope({
+      userId,
+      scope: { type: "starred", value: null },
+      excludeRead: false,
+      newerThan: null,
+      cursor,
+    });
+    const rows = await d
+      .select({
+        id: items.id,
+        title: items.title,
+        feedTitle: feeds.title,
+        publishedAt: items.publishedAt,
+        author: items.author,
+        url: items.url,
+        isRead: itemState.isRead,
+      })
+      .from(items)
+      .innerJoin(feeds, eq(items.feedId, feeds.id))
+      .innerJoin(subscriptions, eq(subscriptions.feedId, feeds.id))
+      .innerJoin(
+        itemState,
+        and(eq(itemState.itemId, items.id), eq(itemState.userId, userId)),
+      )
+      .where(and(...conditions))
+      .orderBy(desc(items.publishedAt), desc(items.id))
+      .limit(limit + 1);
+    return itemPage(rows, limit);
+  }
 
-    const lastItem = page.at(-1);
-
-    const result: IdPageResult = { page };
-
-    if (hasMore && lastItem?.publishedAt && lastItem.id) {
-      result.continuation = encodeContinuation(
-        lastItem.publishedAt,
-        lastItem.id,
-      );
-    }
-
-    return result;
+  /** Recheck the star and Subscription together before returning either body. */
+  async function queryStarredItem(userId: string, itemId: string) {
+    return d
+      .select({
+        feedContent: items.content,
+        fullText: itemFullText.content,
+        status: itemFullText.status,
+      })
+      .from(items)
+      .innerJoin(subscriptions, eq(subscriptions.feedId, items.feedId))
+      .innerJoin(
+        itemState,
+        and(eq(itemState.itemId, items.id), eq(itemState.userId, userId)),
+      )
+      .leftJoin(itemFullText, eq(itemFullText.itemId, items.id))
+      .where(
+        and(
+          eq(items.id, itemId),
+          eq(subscriptions.userId, userId),
+          eq(itemState.isStarred, 1),
+        ),
+      )
+      .get();
   }
 
   /** Looks up requested Items in bounded batches while enforcing Subscriptions. */
@@ -296,5 +349,11 @@ export function createStreamModule(dbBinding: D1Database): StreamModule {
     return rows;
   }
 
-  return { queryPage, queryIdPage, queryByIds };
+  return {
+    queryPage,
+    queryIdPage,
+    queryByIds,
+    queryStarredPage,
+    queryStarredItem,
+  };
 }

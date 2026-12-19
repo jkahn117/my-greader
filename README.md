@@ -13,9 +13,25 @@ Cloudflare D1 stores subscriptions, articles, read/star state, tokens, and polli
 
 The Worker uses Hono for HTTP APIs. The management dashboard is a React SPA built with Vite, TanStack Router, shadcn components, and Tailwind CSS, served as Workers static assets under `/app`. It calls same-origin JSON endpoints under `/app/api/*`. Feed parsing uses Feedsmith with strict XML validation and a lenient linkedom fallback.
 
-## Summary bindings
+## Article processing bindings
 
-Before a fresh deployment or upgrade, apply the D1 migrations below and make sure the `my-greader-summaries` Queue exists in the Worker account. `cloudflare.config.ts` binds it as `SUMMARY_QUEUE` and registers this Worker as its consumer. Keep the producer and consumer names in sync.
+Before a fresh deployment or upgrade, make sure these Queues exist in the Worker account. The Worker consumes both. Keep the existing summary Queue so in-flight messages still reach the summary consumer.
+
+| Queue | Producer binding |
+| --- | --- |
+| `my-greader-summaries` | `SUMMARY_QUEUE` |
+| `my-greader-full-text` | `FULL_TEXT_QUEUE` |
+
+Create only missing Queues, after approving the target account and rollout:
+
+```bash
+pnpm exec cf queues create --queue-name my-greader-summaries
+pnpm exec cf queues create --queue-name my-greader-full-text
+```
+
+Apply the D1 migrations before deploying the Worker. The full-text consumer stores formatted HTML separately from the original Feed body and does not use Workers AI. After deployment, syncing a new star schedules retrieval. Polling also picks up existing eligible stars in batches, so the first cycle can send requests to publishers without any new stars. Try the [local full-text demo](docs/operator/full-text-demo.md) before rollout.
+
+### AI summaries
 
 Summaries default to off. The `AI` binding routes requests through the account's `default` AI Gateway without a separate gateway token. Cloudflare creates that gateway on the first authenticated request if it doesn't already exist. Before enabling summaries, confirm Workers AI access and billing. The Worker disables gateway log collection and caching for its inference requests. The daily Item limit does not cap spend. Set monetary controls in AI Gateway and authorize a live smoke test separately.
 
@@ -102,7 +118,7 @@ Open **Settings → Access** to create or revoke an API Token. Copy the token wh
 
 Visit `https://reader.example.com/app` and sign in through Cloudflare Access. The dashboard opens on **Reader**. Choose **Overview** and then **View activity** for reading metrics, or open **Settings** for Feeds, Summaries, and Access.
 
-- **Reader** (`/app/reader`): Star an article in Current and sync to see it here. Choose **Open original** to visit the publisher. **Mark as read** and **Mark as unread** sync with Current without removing the star. Opening an article or choosing **Next** leaves its read state alone.
+- **Reader** (`/app/reader`): Star an article in Current and sync to see it here. Reader shows the Feed body while it retrieves the article. Refresh to see the full text when available. If retrieval fails, the Feed body stays available. Choose **Open original** to visit the publisher. **Mark as read** and **Mark as unread** sync with Current without removing the star. Opening an article or choosing **Next** leaves its read state alone.
 - **Overview** (`/app/overview`): Item and marked-read summaries, Feed health, latest Cycle Run lifecycle, and needs-attention links. Optional Analytics Engine data adds a 30-day trend.
 - **Feeds** (`/app/feeds`): filter Subscriptions, import OPML, and start normal or forced polling. Open a Feed for its health, deactivate/reactivate controls, and paginated durable attempt history with attributed Items.
 - **Activity** (`/app/reading`): marked-read metrics over 7, 14, or 30 display-timezone calendar days. These describe current Item State and server receipt times, not reading sessions or time spent reading.
@@ -112,6 +128,8 @@ Visit `https://reader.example.com/app` and sign in through Cloudflare Access. Th
 The former server-rendered `/app/metrics` and `/app/timeline` pages and top-level `/tokens/*`, `/feeds/*`, and `/import` management endpoints are no longer supported. Reader protocol routes are unchanged.
 
 ## Updating an existing deployment
+
+Check the [article processing Queues](#article-processing-bindings) before releasing the Worker.
 
 The Powertools 1.0 upgrade switches the `ANALYTICS` binding to `rss_reader_metrics_v2`. Cloudflare creates the dataset on the first write. No Analytics Engine migration or new token is needed. Overview's optional 30-day ingest trend starts over as new data arrives. D1-backed activity and Feed history are unchanged.
 
@@ -220,6 +238,7 @@ Browser tests apply migrations and seed a fixture D1 UUID in `.cloudflare/e2e/`.
 
 - [Operations](docs/operator/operations.md): daily and post-deployment checks, followed by optional Cloudflare alarm and dashboard setup.
 - [Troubleshooting](docs/operator/troubleshooting.md): investigate a failing or unexpectedly quiet Feed.
+- [Local full-text demo](docs/operator/full-text-demo.md): deliver and replay a fixture Item through the full-text Queue.
 
 ### Maintain the application
 

@@ -27,7 +27,7 @@ import { deriveItemId } from "../lib/crypto";
 import { extractReadableContent } from "../lib/readability";
 import { parseFeedLenient } from "../lib/feed-parser-fallback";
 import { completeFeedBody } from "./article-completeness";
-import { articleUrl } from "./summaries";
+import { articleUrl } from "./article";
 import { readFeedResponse } from "./response-body";
 import {
   cycleRuns,

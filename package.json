@@ -6,6 +6,7 @@
     "build:css": "tailwindcss -i src/styles.css -o public/styles.css --minify",
     "dev:css": "tailwindcss -i src/styles.css -o public/styles.css --watch",
     "dev": "pnpm build:css && cf dev",
+    "demo:full-text": "CF_SEND_TELEMETRY=false pnpm build && node scripts/demo-full-text.ts",
     "build": "pnpm build:css && cf build",
     "preview": "pnpm build && vp preview",
     "deploy": "pnpm build && cf deploy --prebuilt",

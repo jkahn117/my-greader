@@ -1,5 +1,7 @@
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { WorkflowEntrypoint } from "cloudflare:workers";
+import { dispatchFullText } from "../feed/full-text-scheduling";
+import type { ItemQueue } from "../feed/item-jobs";
 import { dispatchSummaries } from "../feed/summary-jobs";
 import { createLogger } from "@workers-powertools/logger";
 import type { Logger } from "@workers-powertools/logger";
@@ -18,7 +20,8 @@ type Params = { triggerReason: PollTriggerReason };
 /** Bindings used by the polling workflow, including values overridden by tests. */
 export type PollingWorkflowEnv = Pick<Env, "DB" | "ANALYTICS"> & {
   ANALYTICS_ENABLED: string;
-  SUMMARY_QUEUE?: Pick<Queue<string>, "sendBatch">;
+  SUMMARY_QUEUE?: ItemQueue;
+  FULL_TEXT_QUEUE?: ItemQueue;
 };
 
 /** Minimal Workflow step contract used by the adapter and its local tests. */
@@ -56,10 +59,7 @@ const FEEDS_PER_STEP = 8;
 // The adapter keeps the binding's useful type separate from its runtime
 // disposal capability. Local test bindings have no disposer and use a no-op.
 // ---------------------------------------------------------------------------
-type RpcBinding =
-  | D1Database
-  | AnalyticsEngineDataset
-  | Pick<Queue<string>, "sendBatch">;
+type RpcBinding = D1Database | AnalyticsEngineDataset | ItemQueue;
 
 function rpcDisposer(binding: RpcBinding): Disposable {
   return {
@@ -140,7 +140,11 @@ export async function runFeedPollingWorkflow(
     log.set({ stepName: "dispatch-summaries" });
     // Recovery runs even on an empty cycle. Never retry polling for a queue outage.
     const dispatch = await step.do("dispatch-summaries", () =>
-      dispatchCycleSummaries(env),
+      dispatchCycleJobs(env, "SUMMARY_QUEUE", dispatchSummaries),
+    );
+    log.set({ stepName: "dispatch-full-text" });
+    const fullTextDispatch = await step.do("dispatch-full-text", () =>
+      dispatchCycleJobs(env, "FULL_TEXT_QUEUE", dispatchFullText),
     );
 
     log.set({ stepName: "log-cycle" });
@@ -148,7 +152,11 @@ export async function runFeedPollingWorkflow(
       if (dispatch?.error) {
         log.warn("Summary dispatch failed; will retry next cycle");
       }
+      if (fullTextDispatch?.error) {
+        log.warn("Full-text dispatch failed; will retry next cycle");
+      }
       log.info("feed polling cycle complete", {
+        fullTextDispatch,
         ...summary,
         dispatch,
         stepName: undefined,
@@ -185,19 +193,21 @@ export async function runFeedPollingWorkflow(
 }
 
 /** Count acknowledged batches only. Pending jobs remain eligible next cycle. */
-async function dispatchCycleSummaries(
+async function dispatchCycleJobs(
   env: PollingWorkflowEnv,
+  binding: "SUMMARY_QUEUE" | "FULL_TEXT_QUEUE",
+  send: typeof dispatchSummaries,
 ): Promise<{ sentIds: number; error?: string } | undefined> {
   let sentIds = 0;
   try {
-    const queue = env.SUMMARY_QUEUE;
+    const queue = env[binding];
     if (!queue) {
       return;
     }
     using _queue = rpcDisposer(queue);
     const db = env.DB;
     using _db = rpcDisposer(db);
-    await dispatchSummaries(db, {
+    await send(db, {
       async sendBatch(messages) {
         const batch = Array.from(messages);
         const response = await queue.sendBatch(batch);

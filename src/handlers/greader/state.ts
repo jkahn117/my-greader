@@ -13,6 +13,7 @@ import {
 } from "valibot";
 import { analyticsEnabled, createMetrics } from "../../lib/metrics";
 import { normalizeItemId } from "../../lib/crypto";
+import { scheduleFullText } from "../../feed/full-text-scheduling";
 import { createItemStateModule } from "../../feed/item-state";
 import type { ItemStateUpdate } from "../../feed/item-state";
 import { parseStreamId } from "./helpers";
@@ -114,6 +115,20 @@ state.post("/reader/api/0/edit-tag", async (c) => {
     itemIds,
     changes,
   });
+
+  if (changes.isStarred && changedItems.length > 0) {
+    c.executionCtx.waitUntil(
+      scheduleFullText(
+        c.env.DB,
+        c.env.FULL_TEXT_QUEUE,
+        changedItems.map(({ itemId }) => itemId),
+      ).catch(() => {
+        logger.warn("Full-text scheduling failed; will retry next cycle", {
+          matchedCount: changedItems.length,
+        });
+      }),
+    );
+  }
 
   if (updates.isRead === 1) {
     for (const item of changedItems) {

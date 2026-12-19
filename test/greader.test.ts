@@ -1,6 +1,12 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { items, itemState, subscriptions, users } from "../src/db/schema";
+import {
+  itemFullText,
+  items,
+  itemState,
+  subscriptions,
+  users,
+} from "../src/db/schema";
 import type { ReaderResponse } from "../src/shared/dashboard-api";
 import { getDb } from "../src/lib/db";
 import { fetchApi, resetDashboard, seedFeed, seedToken } from "./fixtures/api";
@@ -370,6 +376,10 @@ const starred = `stream/contents?s=${STARRED}`;
 
 const reader = "/app/api/reader";
 
+function readerItem(id: string) {
+  return `${reader}/items/${id}`;
+}
+
 function saveRead(itemId: string, isRead: boolean) {
   return fetchApi(reader + "/read", {
     method: "POST",
@@ -383,9 +393,7 @@ describe("dashboard Reader", () => {
     const id = await seedItem(await seedFeed({ title: "Example" }));
     await mutate("edit-tag", { i: id, a: STARRED });
     expect(await (await fetchApi(reader)).json()).toMatchObject({
-      items: [
-        { id, feedTitle: "Example", content: "<p>Body 1</p>", isRead: false },
-      ],
+      items: [{ id, feedTitle: "Example", isRead: false }],
     });
     expect(await get(unread)).toMatchObject({ items: [{ id: ITEM + id }] });
 
@@ -411,7 +419,97 @@ describe("dashboard Reader", () => {
       items: [{ id: ITEM + id, categories: [READING_LIST, STARRED] }],
     });
     await mutate("edit-tag", { i: id, r: STARRED });
+    expect((await fetchApi(readerItem(id))).status).toBe(404);
     expect((await saveRead(id, true)).status).toBe(404);
+  });
+
+  it("loads completed text and Feed fallback only for the selected Item, not in GReader", async () => {
+    const db = getDb(env.DB);
+    const feedId = await seedFeed();
+    const statuses = [
+      "completed",
+      "pending",
+      "processing",
+      "failed",
+      "skipped",
+    ] as const;
+    const fullText =
+      "<p>The <em>complete article</em> has more than the Feed body.</p>";
+    for (const [index, status] of statuses.entries()) {
+      const id = await seedItem(feedId, index + 1);
+      await db
+        .insert(itemState)
+        .values({ itemId: id, userId: "dev-user-id", isStarred: 1 });
+      await db.insert(itemFullText).values({
+        itemId: id,
+        status,
+        createdAt: 1,
+        content: status === "completed" ? fullText : null,
+        contentBytes:
+          status === "completed"
+            ? new TextEncoder().encode(fullText).length
+            : null,
+        diagnostic:
+          status === "failed" ? "internal retrieval diagnostic" : null,
+      });
+
+      const detail = await fetchApi(readerItem(id));
+      expect(detail.status).toBe(200);
+      expect(detail.headers.get("Cache-Control")).toBe("no-store");
+      expect(await detail.json()).toEqual({
+        feedContent: `<p>Body ${index + 1}</p>`,
+        fullText: status === "completed" ? fullText : null,
+        fullTextPending: status === "pending" || status === "processing",
+      });
+      if (status === "completed") {
+        expect(await get(`stream/items/contents?i=${id}`)).toMatchObject({
+          items: [{ id: ITEM + id, summary: { content: "<p>Body 1</p>" } }],
+        });
+      }
+    }
+
+    const list = await (await fetchApi(reader)).json<ReaderResponse>();
+    expect(list.items).toHaveLength(statuses.length);
+    for (const row of list.items) {
+      expect(Object.keys(row).sort()).toEqual([
+        "author",
+        "feedTitle",
+        "id",
+        "isRead",
+        "publishedAt",
+        "title",
+        "url",
+      ]);
+    }
+  });
+
+  it("denies Items starred only by another User and Items outside current Subscriptions", async () => {
+    const db = getDb(env.DB);
+    const userId = "dev-user-id";
+    const other = "other-user";
+    await db
+      .insert(users)
+      .values({ id: other, email: "other@example.org", createdAt: 1 });
+    const sharedFeed = await seedFeed();
+    await db
+      .insert(subscriptions)
+      .values({ id: "shared-other", userId: other, feedId: sharedFeed });
+    const own = await seedItem(sharedFeed, 1);
+    const otherStar = await seedItem(sharedFeed, 2);
+    const lostSubscription = await seedItem(
+      await seedFeed({ userId: other }),
+      3,
+    );
+    await db.insert(itemState).values([
+      { itemId: own, userId, isStarred: 1 },
+      { itemId: otherStar, userId: other, isStarred: 1 },
+      { itemId: lostSubscription, userId, isStarred: 1 },
+    ]);
+    const list = await (await fetchApi(reader)).json<ReaderResponse>();
+    expect(list.items.map((row) => row.id)).toEqual([own]);
+    expect((await fetchApi(readerItem(own))).status).toBe(200);
+    expect((await fetchApi(readerItem(otherStar))).status).toBe(404);
+    expect((await fetchApi(readerItem(lostSubscription))).status).toBe(404);
   });
 
   it("keeps older stars accessible across a tied publication date", async () => {

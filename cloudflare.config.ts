@@ -1,7 +1,10 @@
 import { bindings, exports, triggers, type CloudflareConfig } from "cf/config";
 import * as entrypoint from "./src/index.tsx" with { type: "cf-worker" };
 
-const summaryQueue = "my-greader-summaries";
+import {
+  FULL_TEXT_QUEUE_NAME,
+  SUMMARY_QUEUE_NAME,
+} from "./src/feed/item-queue-names.ts";
 
 export default {
   worker: {
@@ -37,7 +40,13 @@ export default {
     },
     triggers: [
       triggers.queue({
-        name: summaryQueue,
+        name: SUMMARY_QUEUE_NAME,
+        maxBatchSize: 1,
+        maxRetries: 3,
+        retryDelay: 60,
+      }),
+      triggers.queue({
+        name: FULL_TEXT_QUEUE_NAME,
         maxBatchSize: 1,
         maxRetries: 3,
         retryDelay: 60,
@@ -46,7 +55,8 @@ export default {
       triggers.scheduled({ schedule: "0 3 * * *" }),
     ],
     env: {
-      SUMMARY_QUEUE: bindings.queue<string>({ name: summaryQueue }),
+      SUMMARY_QUEUE: bindings.queue<string>({ name: SUMMARY_QUEUE_NAME }),
+      FULL_TEXT_QUEUE: bindings.queue<string>({ name: FULL_TEXT_QUEUE_NAME }),
       AI: bindings.ai(),
       AI_GATEWAY_ID: bindings.text("default"),
       AI_SUMMARY_MODELS: bindings.text(

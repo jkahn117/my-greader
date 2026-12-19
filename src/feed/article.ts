@@ -1,5 +1,4 @@
 import { readBoundedResponse } from "./response-body";
-import { articleUrl } from "./summaries";
 
 export const MAX_ARTICLE_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
@@ -11,11 +10,27 @@ export type ArticleFetch = (
   url: string,
   init: RequestInit,
 ) => Promise<Response>;
-type ArticleResult =
-  | { content: string; format: "html" | "plain" }
-  | { error: string; retry?: boolean };
+export interface ArticlePage {
+  url: string;
+  content: string;
+  format: "html" | "plain";
+}
+type ArticleResult = ArticlePage | { error: string; retry?: boolean };
 
-/** The enabled rule approves one DNS name, not IP literals, alternate ports or sibling hosts. */
+/** Restrict eligibility and the application-rendered link to web articles. */
+export function articleUrl(value: string | null): URL | null {
+  if (!value || !URL.canParse(value)) {
+    return null;
+  }
+  const url = new URL(value);
+  return (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password
+    ? url
+    : null;
+}
+
+/** Restrict retrieval to the approved DNS name, not IP literals, alternate ports or sibling hosts. */
 function destination(value: string | null, approved: string): URL | null {
   const url = articleUrl(value);
   if (!url || url.protocol !== "https:" || url.port) {
@@ -89,7 +104,11 @@ export async function retrieveArticle(
         if (!content.trim() || content.includes("\uFFFD")) {
           return { error: "Empty or undecodable article" };
         }
-        return { content, format: type === "text/html" ? "html" : "plain" };
+        return {
+          url: url.href,
+          content,
+          format: type === "text/html" ? "html" : "plain",
+        };
       }
       void response.body?.cancel().catch(() => {});
       if (redirects.has(status)) {

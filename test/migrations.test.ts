@@ -12,6 +12,7 @@ import {
 /** Rebuilds this test file's isolated D1 database at the recorded legacy boundary. */
 async function rebuildLegacyDatabase(migrations: Array<D1Migration>) {
   await env.DB.exec(`
+    DROP TABLE IF EXISTS item_full_text;
     DROP TABLE IF EXISTS item_summaries;
     DROP TABLE IF EXISTS summary_rules;
     DROP TABLE IF EXISTS summary_settings;

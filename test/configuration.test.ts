@@ -36,13 +36,18 @@ describe("production Worker wiring", () => {
     );
   });
 
-  it("connects the summary producer to its consumer", () => {
-    expect(worker.triggers).toContainEqual(
-      expect.objectContaining({
-        type: "queue",
-        name: worker.env.SUMMARY_QUEUE.name,
-      }),
-    );
+  it("connects each Item producer to its own consumer without renaming Summaries", () => {
+    const queues = [
+      worker.env.FULL_TEXT_QUEUE.name,
+      worker.env.SUMMARY_QUEUE.name,
+    ];
+    expect(queues).toEqual(["my-greader-full-text", "my-greader-summaries"]);
+    expect(
+      worker.triggers
+        .filter((trigger) => trigger.type === "queue")
+        .map((trigger) => trigger.name)
+        .sort(),
+    ).toEqual(queues);
   });
 
   it("registers both schedules dispatched by the cron handler", () => {

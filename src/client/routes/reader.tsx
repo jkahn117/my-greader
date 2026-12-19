@@ -194,7 +194,7 @@ export function ReaderPage({ data }: { data: ReaderResponse }) {
               .filter(Boolean)
               .join(" · ")}
           </p>
-          <ReaderContent content={item.content} original={original} />
+          <ReaderContent key={item.id} itemId={item.id} original={original} />
           <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
             <Button
               variant="outline"

@@ -200,6 +200,27 @@ export const itemSummaries = sqliteTable("item_summaries", {
   completedAt: integer("completed_at"),
 });
 
+// One retrieval job and extracted body per Item, independent of summary settings.
+export const itemFullText = sqliteTable("item_full_text", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => items.id, { onDelete: "cascade" }),
+  status: text("status", {
+    enum: ["pending", "processing", "completed", "skipped", "failed"],
+  })
+    .notNull()
+    .default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  claimId: text("claim_id"),
+  claimExpiresAt: integer("claim_expires_at"),
+  createdAt: integer("created_at").notNull(),
+  completedAt: integer("completed_at"),
+  diagnostic: text("diagnostic"),
+  content: text("content"),
+  contentBytes: integer("content_bytes"),
+  dispatchedAt: integer("dispatched_at"),
+});
+
 // Per-user read and starred state
 export const itemState = sqliteTable(
   "item_state",
