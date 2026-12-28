@@ -11,10 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  quality:
-    name: quality
-    outputs:
-      release: ${{ steps.target.outputs.release }}
+  worker-checks:
+    name: Worker tests and static checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -65,46 +63,133 @@ jobs:
       - name: Type-check
         run: pnpm typecheck
 
+  build:
+    name: Build and check production bundle
+    outputs:
+      release: ${{ steps.target.outputs.release }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Build production bundle
         run: pnpm build
 
       - name: Run Reader API acceptance tests against built Worker
         run: pnpm test:api:prebuilt
 
-      - name: Install Playwright Chromium headless shell
-        run: pnpm exec playwright install --with-deps --only-shell chromium
-
-      - name: Run browser acceptance tests against built Worker
-        run: pnpm exec playwright test
-
       - name: Dry run against built Worker
         run: |
           node scripts/check-d1-release.ts --validate-build
           pnpm exec cf deploy --prebuilt --dry-run --no-provision
 
-      - name: Package tested build for a manual release
+      - name: Check whether this run can release
         id: target
         if: github.event_name == 'workflow_dispatch'
         run: |
           # GitHub expression comparisons ignore case. Match the exact branch here.
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tar -cf "$RUNNER_TEMP/tested-worker.tar" -C .cloudflare output
             echo "release=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload tested build
-        if: steps.target.outputs.release == 'true'
+      - name: Package the build for browser tests and release
+        run: tar -cf "$RUNNER_TEMP/worker-build.tar" -C .cloudflare output
+
+      - name: Upload production build
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: tested-worker
-          path: ${{ runner.temp }}/tested-worker.tar
+          name: worker-build
+          path: ${{ runner.temp }}/worker-build.tar
           if-no-files-found: error
           overwrite: true
           retention-days: 1
 
+  browser:
+    name: Browser acceptance (${{ matrix.shard }}/3)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download production build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id || 'missing' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+
+      - name: Unpack production build
+        run: |
+          mkdir -p .cloudflare
+          tar -xf "$RUNNER_TEMP/worker-build.tar" -C .cloudflare
+
+      - name: Install Playwright Chromium headless shell
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Run browser acceptance tests against built Worker
+        run: pnpm exec playwright test --shard=${{ matrix.shard }}/3
+
+  quality:
+    # Keep the branch protection check name and fail even when a prerequisite was skipped.
+    name: quality
+    needs: [worker-checks, build, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all check jobs to pass
+        env:
+          WORKER_CHECKS: ${{ needs.worker-checks.result }}
+          BUILD: ${{ needs.build.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          printf 'Worker checks: %s\nBuild: %s\nBrowser: %s\n' "$WORKER_CHECKS" "$BUILD" "$BROWSER"
+          [[ "$WORKER_CHECKS" == success && "$BUILD" == success && "$BROWSER" == success ]]
+
   release:
-    needs: quality
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.quality.outputs.release == 'true'
+    needs: [quality, build]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.build.outputs.release == 'true'
     environment: production
     concurrency:
       group: production-deploy
@@ -135,13 +220,14 @@ jobs:
       - name: Download tested build
         uses: actions/download-artifact@v4
         with:
-          name: tested-worker
+          artifact-ids: ${{ needs.build.outputs.artifact-id || 'missing' }}
+          merge-multiple: true
           path: ${{ runner.temp }}
 
       - name: Unpack tested build
         run: |
           mkdir -p .cloudflare
-          tar -xf "$RUNNER_TEMP/tested-worker.tar" -C .cloudflare
+          tar -xf "$RUNNER_TEMP/worker-build.tar" -C .cloudflare
 
       - name: Check production D1 migration history
         run: node scripts/check-d1-release.ts --check-history
