@@ -10,7 +10,7 @@
     "build": "pnpm build:css && cf build",
     "preview": "pnpm build && vp preview",
     "deploy": "pnpm build && cf deploy --prebuilt",
-    "test": "pnpm test:development && pnpm test:production-auth && pnpm test:release",
+    "test": "node scripts/run-tests.mjs",
     "test:release": "node --test scripts/check-d1-release.test.ts",
     "test:development": "vp test run --config vitest.config.ts",
     "test:production-auth": "vp test run --config vitest.production.config.ts",
