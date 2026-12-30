@@ -1,10 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { items, subscriptions } from "../db/schema";
-import { getDb } from "../lib/db";
 import type { StreamScope } from "./stream";
-
-// Leave one of D1's 100 query bindings for the User ID in eligibility lookup.
-const ITEM_ID_BATCH_SIZE = 99;
 
 export interface ItemStateUpdate {
   isRead?: boolean;
@@ -36,8 +30,6 @@ export interface ItemStateModule {
 
 /** Owns per-User Item State transitions and scoped bulk updates. */
 export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
-  const db = getDb(dbBinding);
-
   /** Filters requested Items through the User's Subscriptions before changing state. */
   async function update(params: {
     userId: string;
@@ -47,34 +39,6 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
     const itemIds = [...new Set(params.itemIds)];
 
     if (itemIds.length === 0) {
-      return [];
-    }
-
-    const eligible: Array<UpdatedItem> = [];
-
-    for (
-      let offset = 0;
-      offset < itemIds.length;
-      offset += ITEM_ID_BATCH_SIZE
-    ) {
-      const itemIdBatch = itemIds.slice(offset, offset + ITEM_ID_BATCH_SIZE);
-
-      const rows = await db
-        .select({ itemId: items.id, feedId: items.feedId })
-        .from(items)
-        .innerJoin(
-          subscriptions,
-          and(
-            eq(subscriptions.feedId, items.feedId),
-            eq(subscriptions.userId, params.userId),
-          ),
-        )
-        .where(inArray(items.id, itemIdBatch));
-
-      eligible.push(...rows);
-    }
-
-    if (eligible.length === 0) {
       return [];
     }
 
@@ -99,21 +63,47 @@ export function createItemStateModule(dbBinding: D1Database): ItemStateModule {
     const isStarred = params.changes.isStarred === true ? 1 : 0;
     const readAt = params.changes.isRead === true ? Date.now() : null;
 
-    const sql = `
-      INSERT INTO item_state (item_id, user_id, is_read, is_starred, read_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (item_id, user_id) DO UPDATE SET ${setClauses.join(", ")}
-    `;
+    const ids = JSON.stringify(itemIds);
+    const statements: Array<D1PreparedStatement> = [];
+    if (isStarred) {
+      // Restore and star in one transaction. Polling may already have brought the Item back.
+      statements.push(
+        dbBinding
+          .prepare(`
+          INSERT INTO items (id, feed_id, url, title, published_at, fetched_at)
+          SELECT d.id, d.feed_id, d.url, d.title, d.published_at, ?
+          FROM item_directory d
+          JOIN subscriptions s ON s.feed_id = d.feed_id AND s.user_id = ?
+          WHERE d.id IN (SELECT value FROM json_each(?))
+          ON CONFLICT(id) DO NOTHING
+        `)
+          .bind(Date.now(), params.userId, ids),
+      );
+    }
 
-    const statements = eligible.map(({ itemId }) =>
+    // A reused GUID must not redirect a late star to another Feed.
+    const sameFeed = isStarred
+      ? `AND NOT EXISTS (
+           SELECT 1 FROM item_directory d WHERE d.id = i.id AND d.feed_id <> i.feed_id
+         )`
+      : "";
+    statements.push(
       dbBinding
-        .prepare(sql)
-        .bind(itemId, params.userId, isRead, isStarred, readAt),
+        .prepare(`
+        INSERT INTO item_state (item_id, user_id, is_read, is_starred, read_at)
+        SELECT i.id, s.user_id, ?, ?, ?
+        FROM items i
+        JOIN subscriptions s ON s.feed_id = i.feed_id AND s.user_id = ?
+        WHERE i.id IN (SELECT value FROM json_each(?)) ${sameFeed}
+        ON CONFLICT (item_id, user_id) DO UPDATE SET ${setClauses.join(", ")}
+        RETURNING item_id AS itemId,
+          (SELECT feed_id FROM items WHERE id = item_state.item_id) AS feedId
+      `)
+        .bind(isRead, isStarred, readAt, params.userId, ids),
     );
 
-    await dbBinding.batch(statements);
-
-    return eligible;
+    const results = await dbBinding.batch<UpdatedItem>(statements);
+    return results.at(-1)?.results ?? [];
   }
 
   /** Marks unread Items in a supported Stream scope without loading them into Worker memory. */

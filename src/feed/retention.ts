@@ -55,6 +55,10 @@ export function createRetentionManager(
           FROM items candidate
          WHERE candidate.fetched_at < ?
            AND NOT EXISTS (
+             SELECT 1 FROM item_directory d
+              WHERE d.id = candidate.id AND d.feed_id <> candidate.feed_id
+           )
+           AND NOT EXISTS (
              SELECT 1 FROM item_state starred
               WHERE starred.item_id = candidate.id
                 AND starred.is_starred = 1
@@ -64,6 +68,16 @@ export function createRetentionManager(
 
     for (let batch = 0; batch < MAX_ITEM_BATCHES; batch += 1) {
       const results = await db.batch([
+        // The same ordered candidates stay eligible until the final DELETE.
+        db
+          .prepare(
+            `INSERT INTO item_directory (id, feed_id, url, title, published_at)
+             SELECT id, feed_id, url, title, published_at FROM items
+              WHERE id IN (${expiredItems})
+             ON CONFLICT(id) DO UPDATE SET
+               url = excluded.url, title = excluded.title, published_at = excluded.published_at`,
+          )
+          .bind(cutoff, ITEM_BATCH_SIZE),
         db
           .prepare(
             `DELETE FROM item_state
@@ -75,8 +89,8 @@ export function createRetentionManager(
           .bind(cutoff, ITEM_BATCH_SIZE),
       ]);
 
-      const deletedThisBatch = results[1]?.meta.changes ?? 0;
-      statesDeleted += results[0]?.meta.changes ?? 0;
+      const deletedThisBatch = results[2]?.meta.changes ?? 0;
+      statesDeleted += results[1]?.meta.changes ?? 0;
       itemsDeleted += deletedThisBatch;
 
       if (deletedThisBatch < ITEM_BATCH_SIZE) {

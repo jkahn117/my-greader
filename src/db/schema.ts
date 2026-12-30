@@ -157,6 +157,17 @@ export const items = sqliteTable("items", {
   ),
 });
 
+// Retention keeps only the identity needed to restore a cached Item by ID.
+export const itemDirectory = sqliteTable("item_directory", {
+  id: text("id").primaryKey(),
+  feedId: text("feed_id")
+    .notNull()
+    .references(() => feeds.id),
+  url: text("url"),
+  title: text("title"),
+  publishedAt: integer("published_at"),
+});
+
 // Global policy. Disabling a rule hides completions without deleting them.
 export const summarySettings = sqliteTable("summary_settings", {
   id: integer("id").primaryKey(),

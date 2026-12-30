@@ -8,6 +8,8 @@ import {
   users,
 } from "../src/db/schema";
 import type { ReaderResponse } from "../src/shared/dashboard-api";
+import { createRetentionManager } from "../src/feed/retention";
+import { deriveItemId } from "../src/lib/crypto";
 import { getDb } from "../src/lib/db";
 import { fetchApi, resetDashboard, seedFeed, seedToken } from "./fixtures/api";
 
@@ -596,6 +598,56 @@ describe("edit-tag", () => {
       "edit-tag: save requested",
     );
     expect(await get(starred)).toMatchObject({ items: [] });
+  });
+
+  it("restores an expired GUID Item only for a subscriber's late star", async () => {
+    const db = getDb(env.DB);
+    const feedId = await seedFeed({ userId: null });
+    const id = await deriveItemId("urn:example:post:42");
+    const identity = {
+      id,
+      feedId,
+      title: "Cached story",
+      url: "https://example.org/story",
+      publishedAt: 1000,
+    };
+    await db
+      .insert(items)
+      .values({ ...identity, content: "Expired", fetchedAt: 1000 });
+    await createRetentionManager(env.DB).purge(7);
+    await mutate("edit-tag", { i: id, a: STARRED });
+    await db
+      .insert(subscriptions)
+      .values({ id: "sub", userId: "dev-user-id", feedId });
+    await mutate("edit-tag", { i: id, a: READ });
+    await mutate("edit-tag", { i: id, r: STARRED });
+    expect(await db.select().from(items)).toEqual([]);
+
+    const form = new URLSearchParams({ a: STARRED, i: ITEM + id });
+    form.append("i", id);
+    form.append("i", "f".repeat(64));
+    await mutate("edit-tag", form);
+    await mutate("edit-tag", form);
+    expect(await get(starred)).toMatchObject({
+      items: [{ id: ITEM + id, title: identity.title }],
+    });
+    expect(await (await fetchApi(reader)).json()).toMatchObject({
+      items: [
+        {
+          id,
+          title: identity.title,
+          url: identity.url,
+          publishedAt: 1000,
+          isRead: false,
+        },
+      ],
+    });
+    expect(await db.select().from(items)).toMatchObject([
+      { ...identity, content: null },
+    ]);
+    expect(await db.select().from(itemFullText)).toMatchObject([
+      { itemId: id },
+    ]);
   });
 
   it("does not star an Item before subscribing", async () => {
