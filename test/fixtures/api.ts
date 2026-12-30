@@ -36,6 +36,7 @@ export async function resetDashboard() {
   await env.DB.exec(`
     DELETE FROM item_state;
     DELETE FROM items;
+    DELETE FROM item_directory;
     DELETE FROM feed_poll_attempts;
     DELETE FROM cycle_runs;
     DELETE FROM api_tokens;

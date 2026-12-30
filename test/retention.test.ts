@@ -6,6 +6,7 @@ import {
   cycleRuns,
   feedPollAttempts,
   feeds,
+  itemDirectory,
   items,
   itemState,
   itemSummaries,
@@ -22,6 +23,7 @@ const db = getDb(env.DB);
 beforeEach(async () => {
   await env.DB.exec(`DELETE FROM item_state;
     DELETE FROM items;
+    DELETE FROM item_directory;
     DELETE FROM feed_poll_attempts;
     DELETE FROM cycle_runs;
     DELETE FROM feeds;
@@ -121,6 +123,15 @@ describe("Daily retention", () => {
     expect(
       await db.select().from(apiTokens).orderBy(apiTokens.id),
     ).toMatchObject([{ id: "active" }, { id: "recent" }]);
+    expect(await db.select().from(itemDirectory)).toEqual([
+      {
+        id: "remove",
+        feedId: "feed",
+        url: null,
+        title: null,
+        publishedAt: null,
+      },
+    ]);
     expect(await db.select().from(items).orderBy(items.id)).toMatchObject([
       { id: "recent", firstIngestionAttemptId: "current" },
       { id: "saved", firstIngestionAttemptId: null },
